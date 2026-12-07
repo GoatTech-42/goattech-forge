@@ -29,7 +29,24 @@ class PatchPins(unittest.TestCase):
         self.build.write_text(self.build.read_text().replace(old, new))
 
     def test_clean(self):
-        self.assertEqual(pins.verify(self.root), 6)
+        self.assertEqual(pins.verify(self.root), 7)
+
+    def test_e_step_remainder_last(self):
+        # The planner patch is pinned as patch 7 and applied after the menu patch.
+        build = self.build.read_text()
+        self.assertIn('FORGE_PATCH7="patches/forge-e-step-remainder.patch"', build)
+        self.assertLess(build.index('apply "$PATCH_FILE6"'), build.index('apply "$PATCH_FILE7"'))
+
+    def test_missing_patch7_declaration(self):
+        self.edit('FORGE_PATCH7=', 'OLD_PATCH7=')
+        with self.assertRaisesRegex(ValueError, 'exactly one'):
+            pins.verify(self.root)
+
+    def test_patch7_tamper(self):
+        path = self.root/'patches/forge-e-step-remainder.patch'
+        path.write_bytes(path.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
+            pins.verify(self.root)
 
     def test_ci_order_matches(self):
         pins.verify_ci_order(self.root)

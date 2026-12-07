@@ -1,0 +1,52 @@
+--- a/Marlin/src/module/planner.cpp
++++ b/Marlin/src/module/planner.cpp
+@@ -176,6 +176,7 @@ uint32_t Planner::max_acceleration_steps_per_s2[DISTINCT_AXES]; // (steps/s^2) D
+ #if HAS_EXTRUDERS
+   int16_t Planner::flow_percentage[EXTRUDERS] = ARRAY_BY_EXTRUDERS1(100); // Extrusion factor for each extruder
+   float Planner::e_factor[EXTRUDERS] = ARRAY_BY_EXTRUDERS1(1.0f); // The flow percentage and volumetric multiplier combine to scale E movement
++  float Planner::e_step_remainder[EXTRUDERS] = ARRAY_BY_EXTRUDERS1(0.0f); // Fraction of a step left over from scaling E, carried to the next block
+ #endif
+ 
+ #if HAS_VOLUMETRIC_EXTRUSION
+@@ -1879,7 +1880,21 @@ bool Planner::_populate_block(
+   #if HAS_EXTRUDERS
+     dm.e = (steps_dist.e > 0);
+     const float esteps_float = steps_dist.e * e_factor[extruder];
+-    const uint32_t esteps = ABS(esteps_float);
++
++    // The planner position moves by the whole unscaled E distance, so any part of the scaled E that doesn't make a whole step
++    // would be lost for good (with flow < 100% or volumetric extrusion, up to a step per block, which is most of the
++    // filament on short segments). Round to whole steps and carry the remainder into the next block.
++    // Forge: the remainder is kept only once the block is accepted below. A block dropped for too few steps leaves the
++    // planner position as it was, so the next block covers the same E distance again and must not also get its fraction.
++    int32_t esteps_whole = 0;
++    float esteps_remainder = e_step_remainder[extruder];
++    if (steps_dist.e) {
++      const float esteps_wanted = esteps_float + e_step_remainder[extruder];
++      esteps_whole = lroundf(esteps_wanted);
++      if ((esteps_whole < 0) != (steps_dist.e < 0)) esteps_whole = 0;  // Never step against the direction of the move
++      esteps_remainder = esteps_wanted - float(esteps_whole);
++    }
++    const uint32_t esteps = ABS(esteps_whole);
+   #else
+     constexpr uint32_t esteps = 0;
+   #endif
+@@ -2062,6 +2077,8 @@ bool Planner::_populate_block(
+   // Bail if this is a "zero-length" block
+   if (block->step_event_count < MIN_STEPS_PER_SEGMENT) return false;
+ 
++  TERN_(HAS_EXTRUDERS, e_step_remainder[extruder] = esteps_remainder);  // Block accepted: carry its E fraction
++
+   E_TERN_(block->extruder = extruder);
+ 
+   TERN_(MIXING_EXTRUDER, mixer.populate_block(block->b_color));
+--- a/Marlin/src/module/planner.h
++++ b/Marlin/src/module/planner.h
+@@ -534,6 +534,7 @@ class Planner {
+     #if HAS_EXTRUDERS
+       static int16_t flow_percentage[EXTRUDERS];    // Extrusion factor for each extruder
+       static float e_factor[EXTRUDERS];             // The flow percentage and volumetric multiplier combine to scale E movement
++      static float e_step_remainder[EXTRUDERS];     // (steps) Fraction of a step left over from scaling E by e_factor, carried to the next block
+     #endif
+ 
+     #if HAS_VOLUMETRIC_EXTRUSION

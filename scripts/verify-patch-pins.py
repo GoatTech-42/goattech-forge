@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Verify build.sh's six patch declarations without executing shell code."""
+"""Verify build.sh's seven patch declarations without executing shell code."""
 import hashlib
 import pathlib
 import re
 import sys
 
+PATCH_COUNT = 7
+
 
 def verify(root):
     root = pathlib.Path(root).resolve()
     lines = (root / 'build.sh').read_text().splitlines()
-    for number in range(1, 7):
+    for number in range(1, PATCH_COUNT + 1):
         suffix = '' if number == 1 else str(number)
         values = []
         for key in ('FORGE_PATCH' + suffix, 'EXPECTED_PATCH' + suffix + '_SHA256'):
@@ -31,7 +33,7 @@ def verify(root):
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != expected:
             raise ValueError(f'{name}: SHA256 mismatch')
-    return 6
+    return PATCH_COUNT
 
 
 
@@ -41,7 +43,7 @@ def verify_ci_order(root):
     verify(root)
     build = (root / 'build.sh').read_text()
     expected = []
-    for number in range(1, 7):
+    for number in range(1, PATCH_COUNT + 1):
         suffix = '' if number == 1 else str(number)
         # verify() has already rejected duplicate or nonliteral declarations.
         name = re.search(r'^FORGE_PATCH' + suffix + r'="([^"\n]+)"$', build, re.M).group(1)
