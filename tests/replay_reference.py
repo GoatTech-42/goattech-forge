@@ -9,8 +9,13 @@
 # --flow N starts with extruder flow at N percent, like harness-real --flow N
 # (M221 S100 in the file still resets it to 100). E steps per block are the
 # flow-scaled E distance rounded to whole steps, with the fraction carried to
-# the next accepted block and never stepping against the move's direction;
-# so the total E steps stay within half a step of flow x the E distance.
+# the next block and never stepping against the move's direction, as Marlin
+# 2.1.3 planner.cpp L1888-1900 does: the fraction is stored before the
+# MIN_STEPS_PER_SEGMENT drop, so a dropped block still advances it.
+# --ideal-remainder keeps the fraction only for accepted blocks instead (a
+# dropped block leaves the step baseline unchanged, so its E distance comes
+# back in the next move). That total stays within half a step of flow x the E
+# distance; the upstream one can exceed it when short blocks are dropped.
 # Speed model: nominal = feedrate, reduced so no axis exceeds its max feedrate
 # (valid while every segment lasts >= the 20 ms minimum segment time).
 # Accepted subset, the same one harness-real --gcode accepts:
@@ -43,7 +48,7 @@ IGNORED = {'G4', 'M104', 'M109', 'M140', 'M190', 'M106', 'M107', 'M84', 'M73', '
 def lround(x):  # round half away from zero, like Marlin's LROUND
     return int(math.copysign(math.floor(abs(x) + 0.5), x))
 
-def main(path, totals_only=False, flow=100):
+def main(path, totals_only=False, flow=100, ideal_remainder=False):
     # planner.h refresh_e_factor(): flow_percentage * 0.01f (times a volumetric
     # multiplier of 1, since volumetric E is off in this model).
     e_factor = f32(flow * f32(0.01))
@@ -156,10 +161,14 @@ def main(path, totals_only=False, flow=100):
                 if (e_steps < 0) != (d[3] < 0):
                     e_steps = 0
                 new_rem = f32(wanted - e_steps)
+            # Upstream stores the new fraction here, before the drop below.
+            if not ideal_remainder:
+                e_rem = new_rem
             # The planner drops a segment with fewer than MIN_STEPS_PER_SEGMENT
             # step events (the flow-scaled E count included) and keeps its old
             # step baseline for the next move, so the dropped E distance comes
-            # back in that move: its fraction must not be carried as well.
+            # back in that move. Upstream has already advanced the fraction;
+            # --ideal-remainder carries it only once the block is accepted.
             if max(abs(d[0]), abs(d[1]), abs(d[2]), abs(e_steps)) < MIN_STEPS:
                 dropped += 1
                 continue
@@ -242,6 +251,7 @@ def cli(argv):
             continue
         rest.append(argv[i])
         i += 1
-    main([a for a in rest if a != '--totals'][0], '--totals' in rest, flow)
+    args = [a for a in rest if a not in ('--totals', '--ideal-remainder')]
+    main(args[0], '--totals' in rest, flow, '--ideal-remainder' in rest)
 
 cli(sys.argv[1:])

@@ -44,7 +44,7 @@ FORGE_PATCH6="patches/forge-diag-menu.patch"
 EXPECTED_PATCH6_SHA256="e9da35d93df76c5dfbd28d575fd93bc0ec0881a58cf8c57b5594bfe9830c3132"
 # Patch 7: planner E step remainder from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH7="patches/forge-e-step-remainder.patch"
-EXPECTED_PATCH7_SHA256="37a3f2a5c6f1b22d4e779e8ccf15a0f04d14bcd2504d7049da400dbf9119ecdd"
+EXPECTED_PATCH7_SHA256="fd8d37c6618a03d3860a7ea5020e79c5dfec4003d72e421856d74fd6b7f7eb02"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -55,7 +55,7 @@ EXPECTED_FORGEDIAGCPP_SHA256="505c4eda1f357a26f8df47d75f212aedf17606ee6e81cc6aaa
 EXPECTED_DWINCPP_SHA256="e042b0320c0f2df40a577a93ee33444648ea7239be1f113d4b4d125a719b702b"
 EXPECTED_DWINH_SHA256="9e9c4bee320819789f4f1af70da05761c7182012fe32ba222b20fd4c161f3476"
 EXPECTED_LANGEN_SHA256="e3c389755f03beceb4edc995ea071c32c022ddfb47681d2c2252c2102cb7be25"
-EXPECTED_PLANNERCPP_SHA256="d1f348604c9a861e5be3b56b035789f19647a964a45e2a90be40e0a2e54eaf93"
+EXPECTED_PLANNERCPP_SHA256="44014889f04f30e44790cd76634c60f1608c3414b2ca62cf0cdc4b9d1f5bc5b1"
 EXPECTED_PLANNERH_SHA256="7253cc0d03dd9ec5d5db103fbb7ab3e87c1eb249b45b827b6ac4e37a0a071e67"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
