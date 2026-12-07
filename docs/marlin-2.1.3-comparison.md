@@ -211,9 +211,10 @@ reviewed line by line, so an absence from this list is not a clean bill.
     deviation. Not tested on hardware.
 
 14. SD card removed during a print (queue.cpp; upstream 2.1.3 behavior, kept as is).
-    Upstream Marlin 2.1.3 may not abort an SD print when the card is removed. Unverified.
-    `get_sdcard_commands()` returns early when `!card.isSDCardInserted()`, before its own
-    `HAS_SD_DETECT` "card removed, abort print" block. With no USB flash drive,
+    Upstream Marlin 2.1.3 may skip the card-removed abort when the card is removed mid-print.
+    Unverified. In 2.1.3's own ordering, `get_sdcard_commands()` returns early when
+    `!card.isSDCardInserted()` (the guard), before its own `HAS_SD_DETECT` "card removed,
+    abort print" block. Raised in review on #31. With no USB flash drive,
     `card.isInserted()` equals `card.isSDCardInserted()`, so that block can no longer run for
     an SD card: the file stops being read, and the print is not aborted or reported here. The
     port aborted the print and printed `SD card removed`. Reachable on the shipped config by
