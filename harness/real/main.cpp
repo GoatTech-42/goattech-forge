@@ -2,7 +2,7 @@
 // (compiled from the patched tree by harness/build-real.sh) and prints a
 // deterministic report for tests/test-harness-real-planner.sh to check.
 //
-// Usage: harness-real [--steps-x N] [--flow N] [--gcode FILE [--blocks]] [--emode-table]
+// Usage: harness-real [--steps-x N] [--flow N] [--gcode FILE [--blocks]] [--emode-table] [--reader]
 //   --steps-x N  override X steps/mm after loading the config defaults
 //                (used by the test's negative check).
 //   --flow N     start with extruder 0 flow at N percent (planner.set_flow,
@@ -12,6 +12,7 @@
 //                built-in moves (F1b). Only linear moves and a short list of
 //                no-motion commands are accepted; anything else fails closed.
 //   --blocks     with --gcode, print one line per block the planner produced.
+//   --reader     print the number reader the replay uses (dec_to_float or strtof).
 //   --emode-table print whether E is relative after each of the eight
 //                two-command orderings of {G90,G91} and {M82,M83}, using
 //                Marlin's own GcodeSuite methods (reference for the tests).
@@ -114,6 +115,23 @@ static void pop_block(Replay &r) {
   printf("error: planner never delivered a block\n"); exit(2);
 }
 
+// The tree's own number reader (build-real.sh): Marlin 2.1.3's dec_to_float()
+// copied from the tree's parser.cpp when it has one (patch 10), else strtof()
+// as the older parser.h used. The replay then reads each number to the same
+// float as the firmware, e.g. X167.78125 is 167.781235f with dec_to_float and
+// 167.78125f with strtof, 13422 or 13423 X steps at 80 steps/mm.
+namespace forge_tree {
+  #include "tree_reader.inc"
+}
+static const char *reader_name() { return FORGE_TREE_DEC_TO_FLOAT ? "dec_to_float" : "strtof"; }
+static float read_number(const char *s) {
+  #if FORGE_TREE_DEC_TO_FLOAT
+    return forge_tree::dec_to_float(s);
+  #else
+    return strtof(s, nullptr);
+  #endif
+}
+
 // Decimal number as Marlin's parser reads it: optional sign, digits, optional
 // fraction. No exponent, so "X10E2" is X10 followed by an E word, not 1000.
 static float parse_decimal(const char *p, const char **end) {
@@ -125,7 +143,7 @@ static float parse_decimal(const char *p, const char **end) {
   if (q == digits || (q == digits + 1 && *digits == '.')) { *end = p; return 0; }   // no number
   const std::string num(p, q - p);
   *end = q;
-  return strtof(num.c_str(), nullptr);
+  return read_number(num.c_str());
 }
 
 // First word of the line ("G1", "M117") into cmd/num; returns the rest.
@@ -302,6 +320,7 @@ static int replay_gcode(const char *path, bool print_blocks) {
   fclose(f);
   while (planner.has_blocks_queued()) pop_block(r);
   const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
+  printf("replay reader=%s\n", reader_name());
   printf("replay file=%s lines=%ld moves=%ld rejected=%ld blocks=%ld ignored=%ld unsupported=%ld\n",
     base, lineno, r.moves, r.rejected, r.blocks, r.ignored, unsupported);
   printf("replay steps=%lu,%lu,%lu,%lu\n", r.steps[0], r.steps[1], r.steps[2], r.steps[3]);
@@ -354,7 +373,8 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--gcode") && i + 1 < argc) gcode = argv[++i];
     else if (!strcmp(argv[i], "--blocks")) print_blocks = true;
     else if (!strcmp(argv[i], "--emode-table")) return emode_table();
-    else { fprintf(stderr, "usage: %s [--steps-x N] [--flow N] [--gcode FILE [--blocks]] [--emode-table]\n", argv[0]); return 64; }
+    else if (!strcmp(argv[i], "--reader")) { puts(reader_name()); return 0; }
+    else { fprintf(stderr, "usage: %s [--steps-x N] [--flow N] [--gcode FILE [--blocks]] [--emode-table] [--reader]\n", argv[0]); return 64; }
   }
 
   planner.init();

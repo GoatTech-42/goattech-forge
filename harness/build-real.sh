@@ -30,10 +30,24 @@ for c in Configuration.h Configuration_adv.h; do
   fi
 done
 cd "$W"
+# Number reader: the replay reads G-code numbers with the tree's own reader.
+# A tree with 2.1.3's dec_to_float() (patch 10) gets that code, copied from its
+# parser.cpp; an older tree reads with strtof(), as its parser.h does.
+python3 - "$W/Marlin/src/gcode/parser.cpp" "$W/tree_reader.inc" <<'PY2'
+import sys
+c = open(sys.argv[1]).read()
+a = '// Skip spaces and read the sign.'
+body = ''
+if 'GCodeParser::dec_to_float(' in c:
+    i = c.index(a); body = c[i:c.index('/**', i)].replace('GCodeParser::', '')
+    assert 'float dec_to_float(const char *p)' in body, 'dec_to_float not found in the tree'
+open(sys.argv[2], 'w').write(('#define FORGE_TREE_DEC_TO_FLOAT 1\n' if body else '#define FORGE_TREE_DEC_TO_FLOAT 0\n') + body)
+PY2
+echo "number reader: $(grep -q 'FORGE_TREE_DEC_TO_FLOAT 1' "$W/tree_reader.inc" && echo dec_to_float || echo strtof)"
 # Flags and the compiler command are arrays so paths with spaces stay whole.
 read -r -a CXXCMD <<<"$CXX"
 FLAGS=(-std=gnu++17 -O1 -w -D__PLAT_LINUX__ -DHAL_PATH=src/HAL
-  -I"$W/Marlin" -I"$W/Marlin/src" -I"$W/Marlin/src/HAL/LINUX/include" -I"$HERE/real")
+  -I"$W" -I"$W/Marlin" -I"$W/Marlin/src" -I"$W/Marlin/src/HAL/LINUX/include" -I"$HERE/real")
 pids=()
 for src in "$W/Marlin/src/module/planner.cpp" "$W/Marlin/src/module/temperature.cpp" "$HERE/real/stubs.cpp" "$HERE/real/main.cpp"; do
   o="$W/$(basename "$src" .cpp).o"

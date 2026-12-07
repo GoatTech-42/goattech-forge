@@ -18,6 +18,9 @@
 # distance; the upstream one can exceed it when short blocks are dropped.
 # Speed model: nominal = feedrate, reduced so no axis exceeds its max feedrate
 # (valid while every segment lasts >= the 20 ms minimum segment time).
+# Numbers are read with the tree's reader (FORGE_REPLAY_READER, see READER below):
+# by default Marlin 2.1.3's dec_to_float(), so X167.78125 is 167.781235 and
+# 13422 X steps, not the 13423 a correctly rounded read gives.
 # Accepted subset, the same one harness-real --gcode accepts:
 #   motion/state: G0/G1, G90/G91, M82/M83, G21, G28 (position reset to 0,0,0),
 #                 G92 E<value> or bare G92 (no-op), M400, M200 S0, M220/M221 S100 only;
@@ -27,7 +30,7 @@
 # Anything else, including G92 with X/Y/Z or any word other than E, is named
 # on stderr with its line number and makes the model exit 3 after the totals,
 # so a file the model cannot follow is never reported as checked.
-import math, re, struct, sys
+import math, os, re, struct, sys
 from decimal import Decimal
 
 def f32(x):  # round to IEEE single, as the firmware's float positions are
@@ -44,6 +47,52 @@ NEAR_ZERO = f32(0.000001)   # Marlin's NEAR_ZERO bound (core/macros.h)
 STATE = {'G0', 'G1', 'G90', 'G91', 'M82', 'M83', 'G21', 'G28', 'G92', 'M400', 'M200', 'M220', 'M221'}
 WORD = re.compile(r'([A-Za-z])\s*([-+]?(?:\d+\.?\d*|\.\d+))?')
 IGNORED = {'G4', 'M104', 'M109', 'M140', 'M190', 'M106', 'M107', 'M84', 'M73', 'M105', 'M117'}
+
+def f32s(x):  # f32() that rounds an overflow to infinity, as float arithmetic does
+    try:
+        return f32(x)
+    except OverflowError:
+        return math.copysign(math.inf, x)
+
+def dec_to_float(text):
+    # Marlin 2.1.3 GCodeParser::dec_to_float() (parser.cpp, ported by patch 10),
+    # step by step in binary32: at most 9 significant digits in a uint32_t,
+    # divided by a power of ten, then scaled up by each whole digit past the 9th.
+    # Each binary32 + - * / is rounded once from the exact binary64 result.
+    i = 0
+    while i < len(text) and text[i] == ' ': i += 1
+    neg = i < len(text) and text[i] == '-'
+    if i < len(text) and text[i] in '+-': i += 1
+    mant = sig = decimals = extra = 0
+    point = False
+    for c in text[i:]:
+        if c == '.' and not point:
+            point = True
+            continue
+        if c not in '0123456789': break
+        if sig < 9:
+            mant = mant * 10 + int(c)
+            if mant: sig += 1
+            if point: decimals += 1
+        elif not point:
+            extra += 1
+    f, scale = f32(float(mant)), 1.0
+    for _ in range(decimals): scale = f32(scale * 10)
+    f = f32(f / scale)
+    for _ in range(extra): f = f32s(f * 10)
+    return -f if neg else f
+
+# Which number reader the firmware tree uses: FORGE_REPLAY_READER=dec_to_float
+# (Marlin 2.1.3, patch 10, the default) or strtof (the older parser.h, for an
+# unpatched tree, read here in binary64 and rounded at use as before).
+# harness-real --reader prints the tree's choice.
+READER = os.environ.get('FORGE_REPLAY_READER', 'dec_to_float')
+if READER not in ('dec_to_float', 'strtof'):
+    print('FORGE_REPLAY_READER must be dec_to_float or strtof', file=sys.stderr)
+    sys.exit(64)
+
+def read_number(text):
+    return dec_to_float(text) if READER == 'dec_to_float' else float(text)
 
 def lround(x):  # round half away from zero, like Marlin's LROUND
     return int(math.copysign(math.floor(abs(x) + 0.5), x))
@@ -103,7 +152,7 @@ def main(path, totals_only=False, flow=100, ideal_remainder=False):
                 break
             # A repeated letter keeps its last occurrence, as Marlin's
             # FASTER_GCODE_PARSER does: G92 E E5 is E5, G92 E5 E has no value.
-            w[m.group(1).upper()] = float(m.group(2) or 0.0)
+            w[m.group(1).upper()] = read_number(m.group(2) or '0')
             tokens[m.group(1).upper()] = m.group(2) or '0'
             if m.group(2) is None:
                 novalue.add(m.group(1).upper())
@@ -128,7 +177,8 @@ def main(path, totals_only=False, flow=100, ideal_remainder=False):
                 refuse(lineno, '%s %s without a value' % (cmd, missing[0]))
                 continue
             if 'F' in w and w['F'] > 0:
-                if Decimal(tokens['F']) >= F32_OVERFLOW:
+                if (not math.isfinite(w['F']) if READER == 'dec_to_float'
+                        else Decimal(tokens['F']) >= F32_OVERFLOW):
                     refuse(lineno, '%s F outside finite binary32 (not modelled)' % cmd)
                     continue
                 # Binary64 can round a finite decimal up to the overflow
