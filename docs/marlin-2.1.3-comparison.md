@@ -280,7 +280,13 @@ reviewed line by line, so an absence from this list is not a clean bill.
       is `DWIN_CREALITY_LCD`, which is not in 2.1.3's list of UIs that show the Purge More / Resume
       menu, and its code does not set `pause_menu_response`, so only a host answering the prompt
       (M876) would end the wait. An SD print with no host attached would stop after the purge.
-      This was found by source reading and not run. The dead `serial_connection_active` branch
+      This was found by source reading and not run.
+      Line refs, 2.1.3 `Marlin/src/feature/pause.cpp`: `purge_len` at 282, the purge move at 293, the
+      `PAUSE_RESPONSE_WAIT_FOR` wait loop at about 312-325, `while (purge_more)` at 329.
+      `Conditionals-5-post.h:3032` defines `M600_PURGE_MORE_RESUMABLE`; `M600.cpp:169-176` passes
+      `show_lcd` true. Port `pause.cpp:306` sets `serial_connection_active = false`. Deviation
+      from 2.1.3, on purpose: only the first-pass `purge_length` is ported, and the Purge More
+      repeat pass is not, because it would wait on a host prompt and stall SD prints. The dead `serial_connection_active` branch
       also uses `purge_length` now; 2.1.3's Purge More pass with a zero requested length (it then
       purges `ADVANCED_PAUSE_PURGE_LENGTH`, an MMU case) is not ported, and `MMU_MODEL` is off.
     - With `purge_more` false, 2.1.3's `purge_len` equals `purge_length`, so the live purge now
