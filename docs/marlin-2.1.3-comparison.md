@@ -80,10 +80,9 @@ reviewed line by line, so an absence from this list is not a clean bill.
      sensor. Patch 12 ports that caller too: with `sync` it calls `unscaled_e_move(delta, fr, true)`,
      otherwise it queues the move with `buffer_e_move()`. `MMU_MODEL` is off on the shipped config,
      so this caller is not compiled. No pause.cpp call passes `noreset`, in either tree.
-   - pause.cpp is not changed. Its calls pass the same arguments as 2.1.3, except the purge after
-     loading: 2.1.3 extrudes `purge_len`, and the port's own purge block extrudes a fixed 40 mm
-     (`ADVANCED_PAUSE_CONTINUOUS_PURGE` is off, `ADVANCED_PAUSE_PURGE_LENGTH` is 50). That is a
-     separate port difference, and patch 12 leaves it as is.
+   - Patch 12 does not change pause.cpp. Its calls pass the same arguments as 2.1.3, except the
+     purge after loading, where the port extruded a fixed 40 mm instead of `purge_len`. Patch 13
+     fixes that (item 15).
    - The new and changed code in planner.cpp, planner.h, motion.cpp, motion.h and MMU3's
      `extruder_move()` is byte for byte the 2.1.3 code. What it depends on (`mm_per_step`,
      `last_extruder`, `position_cart`, `HAS_DIST_MM_ARG` and the `buffer_segment()` signature)
@@ -262,6 +261,38 @@ reviewed line by line, so an absence from this list is not a clean bill.
     traced. Patch 11 keeps the exact 2.1.3 code, and `tests/test-queue-fetch.sh` pins the
     2.1.3 result (no read, no abort, no message) as a documented deviation. Not tested on
     hardware.
+
+15. Post-load purge length (pause.cpp). Patch 13 (`patches/forge-pause-purge.patch`) makes the
+    purge after loading in `load_filament()` extrude the requested `purge_length`, as 2.1.3 does.
+    - The port's purge block called `motion.unscaled_e_move(40, ADVANCED_PAUSE_PURGE_FEEDRATE)`,
+      a fixed 40 mm whatever length the caller asked for. 2.1.3 extrudes `purge_len`, which on the
+      first pass is `purge_length`. Reachable on the shipped config: `ADVANCED_PAUSE_FEATURE` is on,
+      `ADVANCED_PAUSE_CONTINUOUS_PURGE` is off, `FILAMENT_RUNOUT_SENSOR` is on with
+      `FILAMENT_RUNOUT_SCRIPT` `"M600"`, and M600 resumes with `ADVANCED_PAUSE_PURGE_LENGTH`
+      (50 mm). So a runout or an M600 purged 40 mm where 2.1.3 purges 50 mm.
+    - Not a byte-for-byte copy of the 2.1.3 block. The change is the length argument of the two
+      port purge moves (`40` to `purge_length`) and nothing else. The port wraps 2.1.3's Purge More
+      loop in a local `serial_connection_active = false`, so the live path is a single purge
+      with no prompt. 2.1.3's loop is not copied, because on this printer it could wait forever:
+      `EMERGENCY_PARSER` and `HOST_PROMPT_SUPPORT` are on, so `M600_PURGE_MORE_RESUMABLE` is 1,
+      and with `show_lcd` (M600 passes true) 2.1.3 sets `pause_menu_response` to
+      `PAUSE_RESPONSE_WAIT_FOR` and loops in `idle_no_sleep()` until it changes. The shipped screen
+      is `DWIN_CREALITY_LCD`, which is not in 2.1.3's list of UIs that show the Purge More / Resume
+      menu, and its code does not set `pause_menu_response`, so only a host answering the prompt
+      (M876) would end the wait. An SD print with no host attached would stop after the purge.
+      This was found by source reading and not run. The dead `serial_connection_active` branch
+      also uses `purge_length` now; 2.1.3's Purge More pass with a zero requested length (it then
+      purges `ADVANCED_PAUSE_PURGE_LENGTH`, an MMU case) is not ported, and `MMU_MODEL` is off.
+    - With `purge_more` false, 2.1.3's `purge_len` equals `purge_length`, so the live purge now
+      moves the same length at the same feed rate as 2.1.3's first pass.
+    - `tests/test-pause-purge.sh` cuts the purge section of `load_filament()` (from the
+      `ADVANCED_PAUSE_CONTINUOUS_PURGE` check to `TERN_(MPCTEMP`) from the tree and builds it on
+      the host with stubs and the port's shipped flags, recording every purge move. The stub idle
+      loop answers 2.1.3's prompt with Resume, as a host would. M600's purge length, the
+      `resume_print()` hand-off and the shipped config get a source-contract check only. Pinned
+      base and patch 12: 6 pass, 5 fail. Patch 13: 11 pass. Upstream 2.1.3: 8 pass, 3 skipped
+      (its config ships with `ADVANCED_PAUSE_FEATURE` off). Host simulation only, not run on
+      hardware.
 
 ## Port-only additions (not in upstream 2.1.3)
 
