@@ -6,7 +6,7 @@
 # branding diff plus the pinned Forge patch set (DWIN FT-Motion shaping menu,
 # #74 SD-close guard, diagnostics start guard, config restore, diagnostics
 # plate generator, diagnostics menu / review screen, planner E step
-# remainder), and builds exactly one
+# remainder, fan kickstart resync), and builds exactly one
 # binary for exactly one board.
 #
 # Safety gate: build only the target matching the printer's physically
@@ -45,6 +45,9 @@ EXPECTED_PATCH6_SHA256="e9da35d93df76c5dfbd28d575fd93bc0ec0881a58cf8c57b5594bfe9
 # Patch 7: planner E step remainder from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH7="patches/forge-e-step-remainder.patch"
 EXPECTED_PATCH7_SHA256="fd8d37c6618a03d3860a7ea5020e79c5dfec4003d72e421856d74fd6b7f7eb02"
+# Patch 8: fan kickstart resync from Marlin 2.1.3 (applied last, same strict pin)
+FORGE_PATCH8="patches/forge-fan-kickstart-resync.patch"
+EXPECTED_PATCH8_SHA256="be8683fbc7a1741949109b7cc6457baba0f405cc7a41c7debf7dbded367d44a3"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -55,8 +58,10 @@ EXPECTED_FORGEDIAGCPP_SHA256="505c4eda1f357a26f8df47d75f212aedf17606ee6e81cc6aaa
 EXPECTED_DWINCPP_SHA256="e042b0320c0f2df40a577a93ee33444648ea7239be1f113d4b4d125a719b702b"
 EXPECTED_DWINH_SHA256="9e9c4bee320819789f4f1af70da05761c7182012fe32ba222b20fd4c161f3476"
 EXPECTED_LANGEN_SHA256="e3c389755f03beceb4edc995ea071c32c022ddfb47681d2c2252c2102cb7be25"
-EXPECTED_PLANNERCPP_SHA256="44014889f04f30e44790cd76634c60f1608c3414b2ca62cf0cdc4b9d1f5bc5b1"
+EXPECTED_PLANNERCPP_SHA256="ab57c017a814d22d8127a9e472f4288b8d132527f85bf56e25d50aa3cd8005f5"
 EXPECTED_PLANNERH_SHA256="7253cc0d03dd9ec5d5db103fbb7ab3e87c1eb249b45b827b6ac4e37a0a071e67"
+EXPECTED_FANSH_SHA256="7246b61509efd43f2f35583bf133e9dc7528e86d75ac551901f41ad9448ea1e0"
+EXPECTED_MILLIS_SHA256="bcb1a6ba68526727fa895bacb4703b5a0add48bd1522c3e89f4ae9fa840b9080"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -107,9 +112,11 @@ tree_sha256() { sha256sum "$SRC/$1" | cut -d' ' -f1; }
 verify_worktree_files() {
   [ "$(tree_sha256 Marlin/Configuration.h)" = "$EXPECTED_CFG_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/Configuration_adv.h)" = "$EXPECTED_ADV_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/core/millis_t.h)" = "$EXPECTED_MILLIS_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/lcd/dwin/creality/dwin.cpp)" = "$EXPECTED_DWINCPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/lcd/dwin/creality/dwin.h)" = "$EXPECTED_DWINH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/lcd/language/language_en.h)" = "$EXPECTED_LANGEN_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/fans.h)" = "$EXPECTED_FANSH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/module/planner.cpp)" = "$EXPECTED_PLANNERCPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/module/planner.h)" = "$EXPECTED_PLANNERH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/sd/cardreader.cpp)" = "$EXPECTED_CARDREADER_SHA256" ] || return 1
@@ -119,9 +126,11 @@ verify_worktree_files() {
 
 EXPECTED_PORCELAIN=" M Marlin/Configuration.h
  M Marlin/Configuration_adv.h
+ M Marlin/src/core/millis_t.h
  M Marlin/src/lcd/dwin/creality/dwin.cpp
  M Marlin/src/lcd/dwin/creality/dwin.h
  M Marlin/src/lcd/language/language_en.h
+ M Marlin/src/module/fans.h
  M Marlin/src/module/planner.cpp
  M Marlin/src/module/planner.h
  M Marlin/src/sd/cardreader.cpp
@@ -130,10 +139,10 @@ EXPECTED_PORCELAIN=" M Marlin/Configuration.h
 
 # Reuse a staged tree only when the pin holds AND the worktree is exactly
 # "pinned source + branding patch + pinned Forge patch", proven three ways:
-#   1. git status --porcelain is exactly the eight expected modified files plus
+#   1. git status --porcelain is exactly the ten expected modified files plus
 #      the two untracked Forge diagnostics sources
 #      (no other modified, staged or untracked entries);
-#   2. each of the ten files matches its full-content sha256;
+#   2. each of the twelve files matches its full-content sha256;
 #   3. no ignored entries outside .pio/ (upstream .gitignore can hide named
 #      source/build inputs; only the PlatformIO output dir and reproducible
 #      Python __pycache__ bytecode caches are exempt).
@@ -222,6 +231,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE7" || fail "Forge patch 7 does not apply cleanly on top of the diagnostics menu patch"
   git -C "$SRC" apply "$PATCH_FILE7"
   echo "Applied Forge patch $FORGE_PATCH7 (sha256 $EXPECTED_PATCH7_SHA256)"
+  PATCH_FILE8="$SCRIPT_DIR/$FORGE_PATCH8"
+  [ -f "$PATCH_FILE8" ] || fail "Forge patch 8 missing: $PATCH_FILE8"
+  ACTUAL_PATCH8_SHA256=$(sha256sum "$PATCH_FILE8" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH8_SHA256" = "$EXPECTED_PATCH8_SHA256" ] \
+    || fail "Forge patch 8 content mismatch (got $ACTUAL_PATCH8_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE8" || fail "Forge patch 8 does not apply cleanly on top of the E step remainder patch"
+  git -C "$SRC" apply "$PATCH_FILE8"
+  echo "Applied Forge patch $FORGE_PATCH8 (sha256 $EXPECTED_PATCH8_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
 fi

@@ -1,0 +1,154 @@
+diff --git a/Marlin/src/core/millis_t.h b/Marlin/src/core/millis_t.h
+index 1d3cc85..6948698 100644
+--- a/Marlin/src/core/millis_t.h
++++ b/Marlin/src/core/millis_t.h
+@@ -30,6 +30,8 @@ typedef uint32_t millis_t;
+ #define MS_TO_SEC(N) millis_t((N)/1000UL)
+ #define MS_TO_SEC_PRECISE(N) (float(N)/1000.0f)
+ 
++constexpr millis_t next_millis(const millis_t ms) { return ms ?: 1; }
++
+ constexpr bool _PENDING(const millis_t now, const millis_t when) { return int32_t(when - now) > 0; }
+ constexpr bool _PENDING(const millis_t now, const millis_t start, const millis_t interval) { return (now - start) < interval; }
+ #define PENDING(V...)  _PENDING(V)
+diff --git a/Marlin/src/module/fans.h b/Marlin/src/module/fans.h
+index 84004bc..1ca2f92 100644
+--- a/Marlin/src/module/fans.h
++++ b/Marlin/src/module/fans.h
+@@ -75,6 +75,7 @@
+   public:
+     #if FAN_KICKSTART_TIME
+       millis_t kick_end_ms = 0;       // Placed first to avoid ARM alignment padding
++      bool kicking = false;           // The last output was the kickstart power
+       #if ENABLED(FAN_KICKSTART_LINEAR)
+         uint8_t prev_fan_speed = 0;
+       #endif
+@@ -136,22 +137,28 @@
+     #endif
+ 
+     #if FAN_KICKSTART_TIME
+-      // Return the kickstart-adjusted PWM value without mutating speed.
+-      uint8_t kick_out(const millis_t &ms) {
+-        if (speed > FAN_OFF_PWM) {
+-          const bool first_kick = kick_end_ms == 0 && TERN1(FAN_KICKSTART_LINEAR, speed > prev_fan_speed);
++      // Return the kickstart-adjusted PWM value for the target speed.
++      uint8_t kick_out(const millis_t &ms, const uint8_t target) {
++        if (target > FAN_OFF_PWM) {
++          const bool first_kick = kick_end_ms == 0 && TERN1(FAN_KICKSTART_LINEAR, target > prev_fan_speed);
+           if (first_kick)
+-            kick_end_ms = ms + MUL_TERN(FAN_KICKSTART_LINEAR, FAN_KICKSTART_TIME, (speed - prev_fan_speed) / 255);
+-          if (first_kick || PENDING(ms, kick_end_ms))
++            kick_end_ms = next_millis(ms + TERN(FAN_KICKSTART_LINEAR, millis_t(FAN_KICKSTART_TIME) * (target - prev_fan_speed) / 255, FAN_KICKSTART_TIME));
++          if (first_kick || (kick_end_ms && PENDING(ms, kick_end_ms))) {
++            kicking = true;
+             return FAN_KICKSTART_POWER;
++          }
+         }
+         else
+           kick_end_ms = 0;
+-        TERN_(FAN_KICKSTART_LINEAR, prev_fan_speed = speed);
+-        return pwm();
++        kicking = false;
++        #if ENABLED(FAN_KICKSTART_LINEAR)
++          kick_end_ms = 0;              // Allow another kick when the speed increases
++          prev_fan_speed = target;
++        #endif
++        return pwm(target);
+       }
+     #else
+-      uint8_t kick_out(const millis_t&) { return pwm(); }
++      uint8_t kick_out(const millis_t&, const uint8_t target) { return pwm(target); }
+     #endif
+ 
+     #if ENABLED(EXTRA_FAN_SPEED)
+@@ -173,16 +180,18 @@
+     uint8_t scaled_speed() const { return scaled_speed(speed); }
+     uint8_t speed_pct_scaled() const { return ui8_to_percent(scaled_speed()); }
+ 
+-    uint8_t pwm() {
++    static uint8_t pwm(const uint8_t target) {
+       #if FAN_MIN_PWM != 0 || FAN_MAX_PWM != 255
+-        return speed ? map(speed, 1, 255, FAN_MIN_PWM, FAN_MAX_PWM) : FAN_OFF_PWM;
++        return target ? map(target, 1, 255, FAN_MIN_PWM, FAN_MAX_PWM) : FAN_OFF_PWM;
+       #else
+-        return speed ?: FAN_OFF_PWM;
++        return target ?: FAN_OFF_PWM;
+       #endif
+     }
+ 
++    template<bool use_tail_speed>
+     void sync(const millis_t &ms, const pin_t pin) {
+-      const uint8_t out = kick_out(ms);
++      const uint8_t target = TERN(HAS_TAIL_FAN_SPEED, use_tail_speed ? tail_speed : speed, speed);
++      const uint8_t out = kick_out(ms, target);
+       #if ENABLED(FAN_SOFT_PWM)
+         UNUSED(pin);
+         soft_pwm_amount = out;
+@@ -191,11 +200,45 @@
+       #endif
+     }
+ 
++    template<bool use_tail_speed = false>
+     static void sync_speeds() {
+       const millis_t ms = millis();
+-      #define FAN_SET(F) TERN_(HAS_FAN##F, fans[F].sync(ms, pin_t(PART_COOLING_FAN##F##_PIN)));
+-      REPEAT(FAN_COUNT, FAN_SET)
+-      #undef FAN_SET
++      #if HAS_FAN0
++        fans[0].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN0_PIN));
++      #endif
++      #if HAS_FAN1
++        fans[1].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN1_PIN));
++      #endif
++      #if HAS_FAN2
++        fans[2].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN2_PIN));
++      #endif
++      #if HAS_FAN3
++        fans[3].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN3_PIN));
++      #endif
++      #if HAS_FAN4
++        fans[4].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN4_PIN));
++      #endif
++      #if HAS_FAN5
++        fans[5].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN5_PIN));
++      #endif
++      #if HAS_FAN6
++        fans[6].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN6_PIN));
++      #endif
++      #if HAS_FAN7
++        fans[7].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN7_PIN));
++      #endif
++      #if HAS_FAN8
++        fans[8].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN8_PIN));
++      #endif
++      #if HAS_FAN9
++        fans[9].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN9_PIN));
++      #endif
++      #if HAS_FAN10
++        fans[10].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN10_PIN));
++      #endif
++      #if HAS_FAN11
++        fans[11].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN11_PIN));
++      #endif
+     }
+     static void sync_speeds(uint8_t (&fanspeed)[FAN_COUNT]) {
+       FANS_LOOP(f) fans[f].speed = fanspeed[f];
+diff --git a/Marlin/src/module/planner.cpp b/Marlin/src/module/planner.cpp
+index 2bdf551..848bc73 100644
+--- a/Marlin/src/module/planner.cpp
++++ b/Marlin/src/module/planner.cpp
+@@ -1311,7 +1311,13 @@ void Planner::check_axes_activity() {
+   // Update Fan speeds
+   // Only if synchronous M106/M107 is disabled
+   //
+-  TERN_(HAS_TAIL_FAN_SPEED, if (fans_need_update) Fan::sync_speeds());
++  #if HAS_TAIL_FAN_SPEED
++    // A kickstarting fan needs a sync to drop to its speed when the kickstart time ends
++    #if FAN_KICKSTART_TIME
++      FANS_LOOP(i) if (fans[i].kicking) fans_need_update = true;
++    #endif
++    if (fans_need_update) Fan::sync_speeds<true>();
++  #endif
+ 
+   // Update hotend temperature based on extruder speed
+   TERN_(AUTOTEMP, thermalManager.autotemp_task());

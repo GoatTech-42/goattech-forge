@@ -38,8 +38,37 @@ reviewed line by line, so an absence from this list is not a clean bill.
    the previous feed rate.
 3. `buffer_e_move()` is missing in the port's planner. Upstream 2.1.3 queues an E-only
    move through it. Any code path that relies on it behaves differently in the port.
-4. Fan kickstart sync (planner.cpp). Upstream re-syncs fan speeds when the kickstart
-   time ends; the port only syncs when the speed changed.
+4. Fan kickstart sync and fan output source (planner.cpp, fans.h). Upstream re-syncs
+   fan speeds when the kickstart time ends; the port only synced when the speed
+   changed, so a kicked fan stayed at `FAN_KICKSTART_POWER` until the next speed
+   change. The port's kick also never ended when its end time landed on 0 (no
+   `next_millis`), and with `FAN_KICKSTART_LINEAR` the kick time rounded to 0 ms and
+   never repeated on a speed increase. Separately, the port's `Fan::sync()` always
+   wrote the latest M106 value (`speed`), even from the planner, where upstream's
+   `sync<use_tail_speed>()` / `sync_speeds<true>()` writes the executing block's
+   `tail_speed`. Patch 8 (`patches/forge-fan-kickstart-resync.patch`) ports all of this
+   from 2.1.3 exactly: `kicking`, `kick_out()`, `pwm(target)`, `sync<use_tail_speed>()`,
+   `sync_speeds<use_tail_speed>()`, the planner resync and `next_millis()`.
+
+   The output source change is live on the shipped config: `LASER_SYNCHRONOUS_M106_M107`
+   is disabled, so `HAS_TAIL_FAN_SPEED` is on, and M106 only sets `fans[].speed` while
+   the planner's sync writes the pin. `FAN_MIN_PWM` is 50 and `FAN_KICKSTART_TIME` is
+   off. `tests/test-fan-tail-trace.sh` runs M106 S0 / G1 A / M106 S255 / G1 B /
+   M106 S128 / G1 C (200 ms blocks, all queued by t=10 ms) through each tree's own Fan
+   class and planner fan code. Each row is a PWM change:
+
+   | Tree | t (ms) | Block | Block fan | `speed` | `tail_speed` | PWM |
+   |---|---|---|---|---|---|---|
+   | Port before patch 8 | 0 | A | 0 | 0 | 0 | 0 |
+   | Port before patch 8 | 200 | B | 255 | 128 | 255 | 152 |
+   | Patch 8 and 2.1.3 | 0 | A | 0 | 0 | 0 | 0 |
+   | Patch 8 and 2.1.3 | 200 | B | 255 | 128 | 255 | 255 |
+   | Patch 8 and 2.1.3 | 400 | C | 128 | 128 | 128 | 152 |
+
+   Before patch 8, the port wrote S128 one block early and never output S255. With
+   kickstart on, patch 8 and 2.1.3 kick from 200 to 299 ms, run S255, and then drop to
+   S128 at C. `tests/test-fan-kickstart.sh` covers the kick end, M107 during a kick
+   followed by M106 (queued and idle), the millis() wrap, and the linear kick.
 5. Input shaping step sum (planner.cpp). Upstream sums X and Y steps for the shaping
    block check unconditionally; the port gates each on `INPUT_SHAPING_X/Y`.
 6. G29 failure handling (gcode.cpp). Both trees call `event_probe_failure()`
@@ -51,6 +80,29 @@ reviewed line by line, so an absence from this list is not a clean bill.
    (`saved` argument) and adds `apply_homing_hybrid_thrs()`; the port keeps one global
    `saved_current_mA` and has no hybrid-threshold application. The port also maps only
    X, Y on CORE restores where upstream maps X, X2, Y, Y2.
+
+9. Fan output after M107 then M106 during a kick (fans.h, planner.cpp; upstream
+   2.1.3 behavior, kept as is). Upstream Marlin 2.1.3 may leave a fan off after
+   M107 then M106 during a kick. Unverified; only with `FAN_KICKSTART_TIME`, which is
+   disabled in the shipped config. Raised in review on #28: a kick-only sync could write
+   0 and clear `kicking`, and with the planner's `tail_speed` unchanged nothing would
+   sync again. Patch 8 keeps the exact 2.1.3 code, so the port and upstream behave the
+   same here. In the host model (`tests/fan-kickstart-driver.cpp`, M106/M107 only set
+   `fans[].speed` as in the pinned `Temperature::set_fan_speed()`), the planner's sync
+   writes the executing block's `tail_speed`, so the fan stays on S128 and the sequence
+   does not leave it off. Other `Fan::sync_speeds()` callers that write `speed` (the
+   MPC and autotune paths in temperature.cpp) are not modelled. Not verified on hardware.
+
+10. Fan pause override with queued fan speeds (fans.h, planner.cpp; upstream 2.1.3
+    behavior, kept as is). Upstream Marlin 2.1.3 may run a paused fan at a queued block's
+    speed until the queue empties. This is unverified, and it only applies with
+    `ADVANCED_PAUSE_FANS_PAUSE` enabled and `PARK_HEAD_ON_PAUSE` disabled. The shipped
+    config disables `ADVANCED_PAUSE_FANS_PAUSE` (and enables `PARK_HEAD_ON_PAUSE`), so it
+    cannot happen there. Raised in review on #28: `M25` calls `Fan::all_pause()`, which
+    sets `speed` to 0 but leaves queued block fan speeds as they are. The planner's
+    `sync_speeds<true>()` then writes a queued block's `tail_speed`. Patch 8 keeps the
+    exact 2.1.3 code, so the port matches upstream here. It is not tested on the host or
+    on hardware.
 
 ## Port-only additions (not in upstream 2.1.3)
 
