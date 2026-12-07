@@ -164,6 +164,67 @@ reviewed line by line, so an absence from this list is not a clean bill.
     10 keeps the exact 2.1.3 code, and `tests/test-parser-numbers.sh` pins the 2.1.3
     result as a documented deviation. Not tested on hardware.
 
+12. G-code queue fetch and enqueue (queue.cpp). Patch 11 (`patches/forge-queue-fetch.patch`)
+    replaces the port's queue.cpp with the 2.1.3 file, so queue.cpp now matches 2.1.3 byte for
+    byte. queue.h already matched.
+    - Serial M410. When a serial line starts with `M410`, the reader's "critical commands"
+      check ran `motion.quickstop_stepper()` (quick stop, `planner.synchronize()`, then resync of
+      the current and planner positions) from inside the serial reader. 2.1.3 calls only
+      `planner.quick_stop()` there and leaves the rest to the queued M410. Reachable on the
+      shipped config: any host that sends M410. `EMERGENCY_PARSER` is on, so it also sets
+      `quickstop_by_M410` and `Temperature` calls `motion.quickstop_stepper()` from `idle()`; that
+      path is unchanged.
+    - `enqueue_now_P()` multi-line strings. The port did not reset the scan index after each
+      line, so a later line was cut at the previous line's length. For example
+      `"G1 F200 Z0.0\nG28\nM84"` queued `G1 F200 Z0.0` and then `G28\nM84` as one command, and
+      the scan could read past the string's end. 2.1.3 resets it (`i = 0`). No caller is
+      compiled on the shipped config: the callers with multi-line strings are in sovol_rts
+      (`enqueue_now()`), and the others (malyan, the MKS DGUS screen, mmu3) pass single lines.
+    - The file also carries 2.1.3's `CREALITY_RTS` lines verbatim (the `lcd/rts/lcd_rts.h`
+      include, a full-queue check in `enqueue_now_P()`, and `RTS_FileHasFinished()` at end of
+      file). `CREALITY_RTS` is off in the shipped config and `lcd/rts` is not in the port, so
+      these compile to nothing. The unused globals `SD_ReadTimeout`, `SD_Card_status` and
+      `sd_printing_autopause` and upstream's comments come across as well. sovol_rts.h also
+      declares `sd_printing_autopause`; sovol_rts is not compiled on the shipped config.
+    - `tests/test-74-sdclose.sh` checked the end of file call in the port's one-line form,
+      `if (card.eof()) card.fileHasFinished();`. 2.1.3 braces it and adds the
+      `RTS_FileHasFinished()` hook, so the check now accepts that braced form as well and
+      still requires the `card.fileHasFinished()` call under `card.eof()`.
+      `tests/test-74-sdclose-contract.sh` checks that removing the call fails it in both forms.
+    - Items 13 and 14 are two more changes in the same file that look like upstream bugs.
+    - `tests/test-queue-fetch.sh` cuts `enqueue_now_P()`, `enqueue_one_now()`, the critical
+      command check and the head of `get_sdcard_commands()` from the tree's queue.cpp, and
+      `Motion::quickstop_stepper()` from motion.cpp, and builds them on the host with stubs.
+      The `CREALITY_RTS` lines and the SD globals are not compiled on the shipped config, so
+      they get a source-contract check only. Pinned base: 11 pass, 10 fail. Patch 11 and
+      upstream 2.1.3: 21 pass. Host simulation only, not run on hardware.
+
+13. Enqueue gives up on a full queue (queue.cpp; upstream 2.1.3 behavior, kept as is).
+    Upstream Marlin 2.1.3 may drop a command when the queue stays full. Unverified.
+    `enqueue_one_now(const char *)` calls `idle()` while the queue is full, and after 502
+    calls it prints `echo:_full` and returns without queuing the command. The caller is
+    not told. The port waited until there was room. The `FSTR_P` overload still waits.
+    Reachability on the shipped config: no compiled caller was found. The callers are in
+    sovol_rts, malyan and the DGUS screens, and `enqueue_now_P()` (item 12) reaches it with
+    the same callers. Patch 11 keeps the exact 2.1.3 code, and `tests/test-queue-fetch.sh`
+    pins the 2.1.3 result (502 idles, one `_full`, command dropped) as a documented
+    deviation. Not tested on hardware.
+
+14. SD card removed during a print (queue.cpp; upstream 2.1.3 behavior, kept as is).
+    Upstream Marlin 2.1.3 may skip the card-removed abort when the card is removed mid-print.
+    Unverified. In 2.1.3's own ordering, `get_sdcard_commands()` returns early when
+    `!card.isSDCardInserted()` (the guard), before its own `HAS_SD_DETECT` "card removed,
+    abort print" block. Raised in review on #31. With no USB flash drive,
+    `card.isInserted()` equals `card.isSDCardInserted()`, so that block can no longer run for
+    an SD card: the file stops being read, and the print is not aborted or reported here. The
+    port aborted the print and printed `SD card removed`. Reachable on the shipped config by
+    source reading: the board's pins define `SD_DETECT_PIN` (PC7) and `NO_SD_DETECT` is off,
+    so `HAS_SD_DETECT` is on, and `USB_FLASH_DRIVE_SUPPORT` is off. What else reacts to the
+    removal (the media change check in `CardReader::manage_media()`, the DWIN screen) was not
+    traced. Patch 11 keeps the exact 2.1.3 code, and `tests/test-queue-fetch.sh` pins the
+    2.1.3 result (no read, no abort, no message) as a documented deviation. Not tested on
+    hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
