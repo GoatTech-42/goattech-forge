@@ -32,16 +32,24 @@ typedef float feedRate_t;
 
 struct pos4 {
   float x, y, z, e;
-  float &operator[](const int i) { return (&x)[i]; }
-  const float &operator[](const int i) const { return (&x)[i]; }
+  float &operator[](const int i) {
+    switch (i) { case 0: return x; case 1: return y; case 2: return z; default: return e; }
+  }
+  const float &operator[](const int i) const {
+    switch (i) { case 0: return x; case 1: return y; case 2: return z; default: return e; }
+  }
 };
 typedef pos4 xyze_pos_t;
 typedef pos4 abce_pos_t;
 typedef pos4 xyze_float_t;
 struct steps4 {
   int32_t x, y, z, e;
-  int32_t &operator[](const int i) { return (&x)[i]; }
-  int32_t operator[](const int i) const { return (&x)[i]; }
+  int32_t &operator[](const int i) {
+    switch (i) { case 0: return x; case 1: return y; case 2: return z; default: return e; }
+  }
+  int32_t operator[](const int i) const {
+    switch (i) { case 0: return x; case 1: return y; case 2: return z; default: return e; }
+  }
 };
 
 static const float steps_per_mm[4] = { 80, 80, 400, 715.12f };
