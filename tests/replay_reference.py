@@ -242,8 +242,9 @@ def main(path, totals_only=False, flow=100, ideal_remainder=False):
 def cli(argv):
     flow, rest, i = 100, [], 0
     while i < len(argv):
-        if argv[i] == '--flow' and i + 1 < len(argv):
-            if not re.fullmatch(r'[0-9]+', argv[i + 1]) or not 1 <= int(argv[i + 1]) <= 999:
+        if argv[i] == '--flow':
+            if i + 1 >= len(argv) or not re.fullmatch(r'[0-9]+', argv[i + 1]) \
+                    or not 1 <= int(argv[i + 1]) <= 999:
                 print('--flow takes a whole percent 1..999', file=sys.stderr)
                 sys.exit(64)
             flow = int(argv[i + 1])

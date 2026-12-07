@@ -539,6 +539,16 @@ chk $? "retract/prime cycles at 93%: every block's steps equal the model"
 [ $rc = 64 ]; chk $? "harness refuses --flow 0 (exit $rc)"
 "$H" --flow 9x --gcode "$FIX/replay-small.gcode" >/dev/null 2>&1; rc=$?
 [ $rc = 64 ]; chk $? "harness refuses --flow 9x (exit $rc)"
+"$H" --gcode "$FIX/replay-small.gcode" --flow >/dev/null 2>&1; rc=$?
+[ $rc = 64 ]; chk $? "harness refuses --flow with no operand (exit $rc)"
+for bad in 0 9x; do
+  python3 "$REF" --flow "$bad" "$FIX/replay-small.gcode" >/dev/null 2>&1; rc=$?
+  [ $rc = 64 ]; chk $? "model refuses --flow $bad (exit $rc)"
+done
+python3 "$REF" "$FIX/replay-small.gcode" --flow >/dev/null 2>&1; rc=$?
+[ $rc = 64 ]; chk $? "model refuses --flow with no operand (exit $rc)"
+python3 "$REF" --flow >/dev/null 2>&1; rc=$?
+[ $rc = 64 ]; chk $? "model refuses a bare --flow (exit $rc)"
 printf 'G28\nG90\nM82\nG1 X10 E1 F600\nM221 S100\nG1 X20 E2 F600\n' >"$OUT/eremreset.gcode"
 "$H" --flow 90 --gcode "$OUT/eremreset.gcode" --blocks >"$OUT/eremreset.h" 2>&1; hrc=$?
 python3 "$REF" --flow 90 "$OUT/eremreset.gcode" >"$OUT/eremreset.m" 2>/dev/null; mrc=$?
