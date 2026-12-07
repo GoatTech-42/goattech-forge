@@ -29,16 +29,19 @@ reviewed line by line, so an absence from this list is not a clean bill.
 2. Number parsing (parser.cpp). Upstream 2.1.3 has its own saturating `dec_to_long`,
    `dec_to_ulong` and `dec_to_float` (9 significant digits, saturation instead of
    wraparound). The port uses the older conversion, so out-of-range or very long
-   numbers can parse differently. The replay harness already refuses F values outside
-   finite binary32 rather than guess.
+   numbers can parse differently. The replay harness refuses positive F values outside
+   finite binary32 rather than guess; a negative F outside binary32 is accepted and keeps
+   the previous feed rate.
 3. `buffer_e_move()` is missing in the port's planner. Upstream 2.1.3 queues an E-only
    move through it. Any code path that relies on it behaves differently in the port.
 4. Fan kickstart sync (planner.cpp). Upstream re-syncs fan speeds when the kickstart
    time ends; the port only syncs when the speed changed.
 5. Input shaping step sum (planner.cpp). Upstream sums X and Y steps for the shaping
    block check unconditionally; the port gates each on `INPUT_SHAPING_X/Y`.
-6. G29 failure handling (gcode.cpp). The port retries, then shows the Creality popup
-   and returns; upstream keeps `G29_HALT_ON_FAILURE` and `G29_SUCCESS_COMMANDS` handling.
+6. G29 failure handling (gcode.cpp). Both trees call `event_probe_failure()`
+   (which honors `G29_HALT_ON_FAILURE`) and run `G29_SUCCESS_COMMANDS` after a successful
+   probe. After failed retries the port shows the Creality popup and returns
+   unconditionally; upstream can continue to its completion callbacks when halt is disabled.
    `G29_SUCCESS_COMMANDS` is processed with the older `process_subcommands_now_P`.
 7. Homing current and hybrid threshold (motion.cpp). Upstream saves currents per call
    (`saved` argument) and adds `apply_homing_hybrid_thrs()`; the port keeps one global
