@@ -16,6 +16,9 @@
 #  11. review cases: packed command keys, G28 E resync, unreadable word text,
 #     repeated G92 E words;
 #  12. G0/G1 axis words with no value are refused without changing state.
+#  13-18. feed-rate words, M200 S0 and the M220/M221 S100 baseline resets.
+#  19. E step remainder: at flow other than 100% (--flow) no fraction of a
+#      step is dropped, including when short segments are deferred.
 # Host simulation only: no stepper ISR, no heaters, no time. Not hardware
 # validation.
 set -u
@@ -415,6 +418,94 @@ for cmd in M220 M221; do
     [ "$hrc" = 3 ] && [ "$mrc" = 3 ]; chk $? "both refuse unsupported $cmd $words"
   done
 done
+
+# 19. E step remainder at flow other than 100% (harness-real --flow N, what
+#     M221 S<N> calls; the file itself may still only reset to S100).
+#     planner.cpp scales E by e_factor = flow * 0.01f. The pinned port took
+#     ABS(esteps_float) as a uint32_t, i.e. truncated every block, so on short
+#     segments up to a step per block was lost for good. Marlin 2.1.3
+#     (planner.cpp L1888-1900) rounds and carries the fraction in
+#     Planner::e_step_remainder[]. Expected totals come from the E distance
+#     alone: total E steps = LROUND(E_final * 715.12f) at 100%, and with the
+#     carry the scaled total stays within half a step of flow/100 times that.
+#     Each segment is 0.2 mm of X (16 steps), so no block is deferred here.
+segs(){   # segs FILE COUNT E_PER_SEG [X_PER_SEG]: absolute-E segments, then 0.02 mm more E
+  python3 - "$@" <<'PY'
+import sys
+path, n, e = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+x = float(sys.argv[4]) if len(sys.argv) > 4 else 0.2
+with open(path, 'w') as f:
+    f.write('G28\nG90\nM82\nG92 E0\n')
+    for i in range(1, n + 1):
+        f.write('G1 X%.4f E%.5f F1800\n' % (i * x, i * e) if x else 'G1 E%.5f F1800\n' % (i * e))
+    # A last 0.02 mm of E (14 steps) is never deferred, so the planner's E
+    # baseline ends exactly at the final E position.
+    f.write('G1 E%.5f F1800\n' % (n * e + 0.02))
+PY
+}
+ideal(){   # ideal E_FINAL FLOW: flow/100 * LROUND(float32(E_FINAL) * 715.12f)
+  python3 - "$1" "$2" <<'PY'
+import math, struct, sys
+f32 = lambda v: struct.unpack('<f', struct.pack('<f', v))[0]
+steps = math.floor(f32(f32(float(sys.argv[1])) * f32(715.12)) + 0.5)
+print('%d %.4f' % (steps, steps * int(sys.argv[2]) / 100.0))
+PY
+}
+e_of(){ steps_of "$1" | cut -d, -f4; }
+remainder_case(){   # remainder_case NAME FLOW COUNT E_PER_SEG X_PER_SEG
+  segs "$OUT/$1.gcode" "$3" "$4" "$5"
+  "$H" --flow "$2" --gcode "$OUT/$1.gcode" --blocks >"$OUT/$1.h" 2>&1; hrc=$?
+  python3 "$REF" --flow "$2" "$OUT/$1.gcode" >"$OUT/$1.m" 2>"$OUT/$1.merr"; mrc=$?
+  read -r unscaled want <<<"$(ideal "$(python3 -c "print('%.5f' % ($3 * $4 + 0.02))")" "$2")"
+  got=$(e_of "$OUT/$1.h"); mod=$(e_of "$OUT/$1.m")
+  [ $hrc = 0 ] && [ $mrc = 0 ]; chk $? "$1: flow $2%, $3 segments of E$4: harness and model exit 0 (got $hrc, $mrc)"
+  python3 -c "import sys; sys.exit(0 if abs(float('${mod:-nan}') - $want) <= 0.5 else 1)"
+  chk $? "$1: model E total $mod is within half a step of $2% of $unscaled ($want)"
+  python3 -c "import sys; sys.exit(0 if abs(float('${got:-nan}') - $want) <= 0.5 else 1)"
+  chk $? "$1: real planner E total $got is within half a step of $2% of $unscaled ($want), no remainder dropped"
+  diff <(grep '^rblock ' "$OUT/$1.h" | sed 's/ mm=.*//') <(grep '^rblock ' "$OUT/$1.m" | sed 's/ mm=.*//') >"$OUT/$1.diff"
+  chk $? "$1: every block's steps equal the model ($(grep -c '^rblock ' "$OUT/$1.h") blocks, $(grep -c '^<' "$OUT/$1.diff") differ)"
+}
+remainder_case erem90 90 500 0.01 0.2       # 7.15 E steps/segment -> 6.44 scaled
+remainder_case erem95 95 400 0.0035 0.2     # 2.5 E steps/segment -> 2.38 scaled
+remainder_case erem50 50 300 0.02 0.2
+remainder_case erem110 110 500 0.01 0.2     # over 100% truncates as well
+remainder_case erem100 100 500 0.01 0.2     # baseline: nothing to carry
+# 19b. Short E-only segments, most of them deferred by MIN_STEPS_PER_SEGMENT
+#      (fewer than 4 scaled E steps): the planner keeps the old E baseline and
+#      the next accepted block covers that distance again, so the remainder
+#      must not have been advanced by the deferred block (Forge keeps the
+#      fraction only once the block is accepted).
+remainder_case eremdefer90 90 1000 0.005 0
+remainder_case eremdefer50 50 1000 0.005 0
+# 19c. Retract/prime cycles at 93%: the carry crosses direction changes, and
+#      the totals must still match the model block by block.
+python3 - "$OUT/eremretract.gcode" <<'PY'
+import sys
+with open(sys.argv[1], 'w') as f:
+    f.write('G28\nG90\nM83\n')
+    for i in range(1, 201):
+        f.write('G1 X%.1f E0.0213 F1800\n' % (i * 0.5))
+        if i % 20 == 0:
+            f.write('G1 E-0.8 F2400\nG1 X%.1f Y5 F6000\nG1 Y0 F6000\nG1 E0.8 F2400\n' % (i * 0.5))
+PY
+"$H" --flow 93 --gcode "$OUT/eremretract.gcode" --blocks >"$OUT/eremretract.h" 2>&1; hrc=$?
+python3 "$REF" --flow 93 "$OUT/eremretract.gcode" >"$OUT/eremretract.m" 2>/dev/null; mrc=$?
+[ $hrc = 0 ] && [ $mrc = 0 ] && [ "$(steps_of "$OUT/eremretract.h")" = "$(steps_of "$OUT/eremretract.m")" ]
+chk $? "retract/prime cycles at 93%: harness and model totals agree ($(steps_of "$OUT/eremretract.h") vs $(steps_of "$OUT/eremretract.m"))"
+diff <(grep '^rblock ' "$OUT/eremretract.h" | sed 's/ mm=.*//') <(grep '^rblock ' "$OUT/eremretract.m" | sed 's/ mm=.*//') >/dev/null
+chk $? "retract/prime cycles at 93%: every block's steps equal the model"
+# 19d. --flow input is checked, and M221 S100 in the file goes back to 100%.
+"$H" --flow 0 --gcode "$FIX/replay-small.gcode" >/dev/null 2>&1; rc=$?
+[ $rc = 64 ]; chk $? "harness refuses --flow 0 (exit $rc)"
+"$H" --flow 9x --gcode "$FIX/replay-small.gcode" >/dev/null 2>&1; rc=$?
+[ $rc = 64 ]; chk $? "harness refuses --flow 9x (exit $rc)"
+printf 'G28\nG90\nM82\nG1 X10 E1 F600\nM221 S100\nG1 X20 E2 F600\n' >"$OUT/eremreset.gcode"
+"$H" --flow 90 --gcode "$OUT/eremreset.gcode" --blocks >"$OUT/eremreset.h" 2>&1; hrc=$?
+python3 "$REF" --flow 90 "$OUT/eremreset.gcode" >"$OUT/eremreset.m" 2>/dev/null; mrc=$?
+# 715 * 0.9 = 643.5 -> 644 (remainder -0.5), then 715 at 100% - 0.5 = 714.5 -> 715
+[ $hrc = 0 ] && [ $mrc = 0 ] && [ "$(steps_of "$OUT/eremreset.h")" = 1600,0,0,1359 ] && [ "$(steps_of "$OUT/eremreset.m")" = 1600,0,0,1359 ]
+chk $? "flow 90% then M221 S100: E 644 + 715 = 1359 in harness and model ($(steps_of "$OUT/eremreset.h"), $(steps_of "$OUT/eremreset.m"))"
 
 echo "NOTE: host simulation of the real planner; no hardware validation."
 [ $fails = 0 ] && echo "RESULT: all checks passed" || echo "RESULT: $fails failure(s)"
