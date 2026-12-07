@@ -201,15 +201,16 @@ static int replay_gcode(const char *path, bool print_blocks) {
     // Pinned Marlin keeps the last occurrence of a letter (FASTER_GCODE_PARSER,
     // parser.cpp set()) and get_destination_from_command() reads each axis with
     // parser.seenval(), which is false then, so that axis keeps its position.
-    // The feed-rate reader uses floatval('F') > 0 (floatval calls seenval),
-    // keeping the prior feed rate when F has no number.
+    // The feed-rate reader is different: floatval('F') > 0 is false for a word
+    // with no number (floatval gives 0), so a valueless F keeps the previous
+    // feed rate and the move still runs. That is modelled, not refused.
     // That is a defined firmware reading, not a bug, but it is outside the
     // modelled subset: refuse the line before the feed rate or any position changes.
     char novalue = 0;
     if (cmd == 'G' && (num == 0 || num == 1))
-      for (const char a : { 'X', 'Y', 'Z', 'E', 'F' }) if (has[a - 'A'] && !hasval[a - 'A']) { novalue = a; break; }
+      for (const char a : { 'X', 'Y', 'Z', 'E' }) if (has[a - 'A'] && !hasval[a - 'A']) { novalue = a; break; }
     if (novalue) {
-      printf("unsupported line %ld: G%d %c without a value (not modelled; Marlin's seenval() leaves that setting unchanged)\n",
+      printf("unsupported line %ld: G%d %c without a value (not modelled; Marlin's seenval() leaves that axis where it is)\n",
         lineno, num, novalue);
       ++unsupported;
     }

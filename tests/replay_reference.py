@@ -123,7 +123,7 @@ def main(path, totals_only=False, flow=100, ideal_remainder=False):
             # floatval calls seenval and defaults to zero for a bare F.
             # Not modelled, so refused as the replay does, before F or any
             # position changes.
-            missing = [a for a in 'XYZEF' if a in novalue]
+            missing = [a for a in 'XYZE' if a in novalue]
             if missing:
                 refuse(lineno, '%s %s without a value' % (cmd, missing[0]))
                 continue
