@@ -33,6 +33,37 @@ from decimal import Decimal
 def f32(x):  # round to IEEE single, as the firmware's float positions are
     return struct.unpack('<f', struct.pack('<f', x))[0]
 
+def dec_to_float(s):
+    # Same steps as GCodeParser::dec_to_float in patch 10: at most 9 significant
+    # digits in a 32-bit integer, divided by a power of ten in single precision.
+    # A longer whole part is scaled up afterwards. strtof is not used.
+    s = s.lstrip(' ')
+    neg = s.startswith('-')
+    if s[:1] in ('+', '-'): s = s[1:]
+    mant = sig = decimals = extra = 0
+    point = False
+    for c in s:
+        if c == '.' and not point:
+            point = True
+            continue
+        if c not in '0123456789': break
+        d = int(c)
+        if sig < 9:
+            mant = mant * 10 + d
+            if mant: sig += 1
+            if point: decimals += 1
+        elif not point:
+            extra += 1
+    f = f32(float(mant))
+    scale = 1.0
+    for _ in range(decimals): scale = f32(scale * 10)
+    f = f32(f / scale)
+    for _ in range(extra):
+        f *= 10
+        if f > F32_MAX: f = math.inf; break   # float multiply overflows to infinity
+        f = f32(f)
+    return -f if neg else f
+
 # Round-to-nearest-even overflows binary32 at this exact decimal midpoint.
 F32_OVERFLOW = Decimal(2**128 - 2**103)
 F32_MAX = f32((2 - 2**-23) * 2**127)
@@ -103,7 +134,7 @@ def main(path, totals_only=False, flow=100, ideal_remainder=False):
                 break
             # A repeated letter keeps its last occurrence, as Marlin's
             # FASTER_GCODE_PARSER does: G92 E E5 is E5, G92 E5 E has no value.
-            w[m.group(1).upper()] = float(m.group(2) or 0.0)
+            w[m.group(1).upper()] = dec_to_float(m.group(2) or '0')
             tokens[m.group(1).upper()] = m.group(2) or '0'
             if m.group(2) is None:
                 novalue.add(m.group(1).upper())
@@ -128,7 +159,7 @@ def main(path, totals_only=False, flow=100, ideal_remainder=False):
                 refuse(lineno, '%s %s without a value' % (cmd, missing[0]))
                 continue
             if 'F' in w and w['F'] > 0:
-                if Decimal(tokens['F']) >= F32_OVERFLOW:
+                if not math.isfinite(w['F']):
                     refuse(lineno, '%s F outside finite binary32 (not modelled)' % cmd)
                     continue
                 # Binary64 can round a finite decimal up to the overflow

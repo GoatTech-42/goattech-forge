@@ -114,6 +114,29 @@ static void pop_block(Replay &r) {
   printf("error: planner never delivered a block\n"); exit(2);
 }
 
+// Same steps as GCodeParser::dec_to_float in patch 10 (no strtof): at most 9
+// significant digits in an integer, divided by a power of ten in single
+// precision; a longer whole part is scaled up afterwards.
+static float dec_to_float(const char *p) {
+  const bool neg = (*p == '-');
+  if (neg || *p == '+') ++p;
+  uint32_t mant = 0;
+  unsigned sig = 0, decimals = 0, extra = 0;
+  bool point = false;
+  for (;; ++p) {
+    if (*p == '.' && !point) { point = true; continue; }
+    const unsigned d = (unsigned)(*p - '0');
+    if (d >= 10) break;
+    if (sig < 9) { mant = mant * 10 + d; if (mant) ++sig; if (point) ++decimals; }
+    else if (!point) ++extra;
+  }
+  volatile float f = (float)mant, scale = 1;
+  for (unsigned i = decimals; i--;) scale = scale * 10;
+  f = f / scale;
+  for (unsigned i = extra; i--;) f = f * 10;
+  return neg ? -f : f;
+}
+
 // Decimal number as Marlin's parser reads it: optional sign, digits, optional
 // fraction. No exponent, so "X10E2" is X10 followed by an E word, not 1000.
 static float parse_decimal(const char *p, const char **end) {
@@ -125,7 +148,7 @@ static float parse_decimal(const char *p, const char **end) {
   if (q == digits || (q == digits + 1 && *digits == '.')) { *end = p; return 0; }   // no number
   const std::string num(p, q - p);
   *end = q;
-  return strtof(num.c_str(), nullptr);
+  return dec_to_float(num.c_str());
 }
 
 // First word of the line ("G1", "M117") into cmd/num; returns the rest.

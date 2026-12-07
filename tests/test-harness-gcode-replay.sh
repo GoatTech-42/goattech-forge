@@ -101,6 +101,12 @@ grep -qx 'unsupported line 5: G2' "$OUT/neg3.txt"; chk $? "unsupported command i
 "$H" --gcode "$FIX/replay-parse.gcode" --blocks >"$OUT/parse.txt"; chk $? "parser edge-case fixture replays (exit 0)"
 grep -qx 'replay file=replay-parse.gcode lines=15 moves=5 rejected=0 blocks=4 ignored=1 unsupported=0' "$OUT/parse.txt"; chk $? "M117 text is ignored, not parsed (5 moves, 4 blocks, 1 ignored)"
 python3 "$REF" "$FIX/replay-parse.gcode" >"$OUT/parse.ref"; chk $? "model reads the parser edge-case fixture"
+# Patch 10 reads numbers with its own reader, not strtof. An 8-digit value can land one
+# float step away, so harness and model must both use that reader (167.78125 -> 13422 steps).
+"$H" --gcode "$FIX/replay-halfstep.gcode" --blocks >"$OUT/half.txt"; chk $? "8-digit X word replays (exit 0)"
+python3 "$REF" "$FIX/replay-halfstep.gcode" >"$OUT/half.ref"; chk $? "model reads the 8-digit X word"
+grep -qx 'rblock 0 steps=13422,0,0,0 mm=167.775 nominal_speed=10.00' "$OUT/half.txt"; chk $? "harness reads X167.78125 as 13422 X steps"
+grep -qx 'rblock 0 steps=13422,0,0,0 mm=167.775 nominal_speed=10.00' "$OUT/half.ref"; chk $? "model reads X167.78125 as 13422 X steps"
 diff <(grep '^rblock ' "$OUT/parse.txt" | sed 's/ nominal_speed=.*//') <(grep '^rblock ' "$OUT/parse.ref" | sed 's/ nominal_speed=.*//') >"$OUT/parse.diff"
 chk $? "X10E2, G1X20, M117 text and a 1-step deferral give the same blocks in harness and model"
 sed 's/^/  /' "$OUT/parse.diff" | head -10
@@ -382,14 +388,16 @@ for g in G0 G1; do
   grep -qx 'rblock 1 steps=400,0,0,0 mm=5.000 nominal_speed=10.00' "$OUT/$n.h"; chk $? "harness keeps prior feed after overflowing F in $g"
   grep -qx 'rblock 1 steps=400,0,0,0 mm=5.000 nominal_speed=10.00' "$OUT/$n.m"; chk $? "model keeps prior feed after overflowing F in $g"
 done
-# 17. Direct decimal-to-binary32 rounding decides the overflow boundary.
+# 17. Patch 10's reader keeps 9 digits and scales the rest, so it no longer rounds at strtof's exact
+# binary32 midpoint (340282356779733661637539395458142568448 reads as finite there). The overflow
+# edge is now where the scaling multiply reaches infinity; both programs share that reader.
 for g in G0 G1; do
   n="feedbelowoverflow$g"
   run_pair "$n" "G90\nM82\n$g X10 F340282356779733661637539395458142568447\n"
   [ "$hrc" = 0 ] && [ "$mrc" = 0 ]; chk $? "both accept finite F just below overflow in $g"
   both_steps "$n" '800,0,0,0' "finite boundary F keeps valid motion in $g"
   diff <(grep '^rblock ' "$OUT/$n.h") <(grep '^rblock ' "$OUT/$n.m") >/dev/null; chk $? "finite boundary F blocks agree in $g"
-  for f in 340282356779733661637539395458142568448 340282356779733661637539395458142568449; do
+  for f in 400000000000000000000000000000000000000 4000000000000000000000000000000000000000; do
     n="feedatoverflow$g$f"
     run_pair "$n" "G90\nM82\nG1 X5 F600\n$g X50 F$f\nG1 X10\n"
     [ "$hrc" = 3 ] && [ "$mrc" = 3 ]; chk $? "both refuse F$f in $g"
