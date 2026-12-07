@@ -2,9 +2,12 @@
 // (compiled from the patched tree by harness/build-real.sh) and prints a
 // deterministic report for tests/test-harness-real-planner.sh to check.
 //
-// Usage: harness-real [--steps-x N] [--gcode FILE [--blocks]] [--emode-table]
+// Usage: harness-real [--steps-x N] [--flow N] [--gcode FILE [--blocks]] [--emode-table]
 //   --steps-x N  override X steps/mm after loading the config defaults
 //                (used by the test's negative check).
+//   --flow N     start with extruder 0 flow at N percent (planner.set_flow,
+//                what M221 S<N> calls), 1..999. The replay still accepts only
+//                M221 S100, so a file can reset it but never set another value.
 //   --gcode FILE replay a G-code file through the real Planner instead of the
 //                built-in moves (F1b). Only linear moves and a short list of
 //                no-motion commands are accepted; anything else fails closed.
@@ -339,18 +342,32 @@ static int emode_table() {
 
 int main(int argc, char **argv) {
   float steps_x = 0;
+  int flow = 100;
   const char *gcode = nullptr; bool print_blocks = false;
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "--steps-x") && i + 1 < argc) steps_x = atof(argv[++i]);
+    else if (!strcmp(argv[i], "--flow") && i + 1 < argc) {
+      char *end = nullptr; const long n = strtol(argv[++i], &end, 10);
+      if (!*argv[i] || *end || n < 1 || n > 999) { fprintf(stderr, "--flow takes a whole percent 1..999\n"); return 64; }
+      flow = (int)n;
+    }
     else if (!strcmp(argv[i], "--gcode") && i + 1 < argc) gcode = argv[++i];
     else if (!strcmp(argv[i], "--blocks")) print_blocks = true;
     else if (!strcmp(argv[i], "--emode-table")) return emode_table();
-    else { fprintf(stderr, "usage: %s [--steps-x N] [--gcode FILE [--blocks]] [--emode-table]\n", argv[0]); return 64; }
+    else { fprintf(stderr, "usage: %s [--steps-x N] [--flow N] [--gcode FILE [--blocks]] [--emode-table]\n", argv[0]); return 64; }
   }
 
   planner.init();
   load_config_defaults(steps_x);
   thermalManager.extrude_min_temp = EXTRUDE_MINTEMP;
+  if (flow != 100) {
+    // Settings reset normally fills the volumetric multipliers (1.0 with
+    // volumetric E off) before any flow change; without it e_factor would be 0.
+    parser.volumetric_enabled = false;
+    planner.calculate_volumetric_multipliers();
+    planner.set_flow(0, flow);
+    printf("config flow=%d e_factor=%.6f\n", flow, planner.e_factor[0]);
+  }
   printf("config steps_per_mm=%.2f,%.2f,%.2f,%.2f\n",
     planner.settings.axis_steps_per_mm[X_AXIS], planner.settings.axis_steps_per_mm[Y_AXIS],
     planner.settings.axis_steps_per_mm[Z_AXIS], planner.settings.axis_steps_per_mm[E_AXIS]);

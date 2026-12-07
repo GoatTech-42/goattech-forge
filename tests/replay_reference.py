@@ -6,6 +6,16 @@
 # are modelled (the same subset the replay accepts).
 # --totals prints only the summary lines (for files with segments shorter than
 # the minimum segment time, where the per-block speeds are not modelled).
+# --flow N starts with extruder flow at N percent, like harness-real --flow N
+# (M221 S100 in the file still resets it to 100). E steps per block are the
+# flow-scaled E distance rounded to whole steps, with the fraction carried to
+# the next block and never stepping against the move's direction, as Marlin
+# 2.1.3 planner.cpp L1888-1900 does: the fraction is stored before the
+# MIN_STEPS_PER_SEGMENT drop, so a dropped block still advances it.
+# --ideal-remainder keeps the fraction only for accepted blocks instead (a
+# dropped block leaves the step baseline unchanged, so its E distance comes
+# back in the next move). That total stays within half a step of flow x the E
+# distance; the upstream one can exceed it when short blocks are dropped.
 # Speed model: nominal = feedrate, reduced so no axis exceeds its max feedrate
 # (valid while every segment lasts >= the 20 ms minimum segment time).
 # Accepted subset, the same one harness-real --gcode accepts:
@@ -38,7 +48,11 @@ IGNORED = {'G4', 'M104', 'M109', 'M140', 'M190', 'M106', 'M107', 'M84', 'M73', '
 def lround(x):  # round half away from zero, like Marlin's LROUND
     return int(math.copysign(math.floor(abs(x) + 0.5), x))
 
-def main(path, totals_only=False):
+def main(path, totals_only=False, flow=100, ideal_remainder=False):
+    # planner.h refresh_e_factor(): flow_percentage * 0.01f (times a volumetric
+    # multiplier of 1, since volumetric E is off in this model).
+    e_factor = f32(flow * f32(0.01))
+    e_rem = 0.0   # flow-scaled E fraction (steps) carried to the next block
     pos = [0.0] * 4
     pos_steps = [0] * 4
     # Marlin's relative-mode state: G90/G91 replace it wholesale (clearing any
@@ -136,13 +150,34 @@ def main(path, totals_only=False):
             tsteps = [lround(f32(t[i] * SPM[i])) for i in range(4)]
             d = [tsteps[i] - pos_steps[i] for i in range(4)]
             pos = t
+            # E steps: the flow-scaled distance plus the carried fraction,
+            # rounded half away from zero; a result against the move's
+            # direction is zero. At 100% flow this is exactly d[3].
+            e_float = f32(d[3] * e_factor)
+            e_steps, new_rem = 0, e_rem
+            if d[3]:
+                wanted = f32(e_float + e_rem)
+                e_steps = lround(wanted)
+                if (e_steps < 0) != (d[3] < 0):
+                    e_steps = 0
+                new_rem = f32(wanted - e_steps)
+            # Upstream stores the new fraction here, before the drop below.
+            if not ideal_remainder:
+                e_rem = new_rem
             # The planner drops a segment with fewer than MIN_STEPS_PER_SEGMENT
-            # step events and keeps its old step baseline for the next move.
-            if max(abs(x) for x in d) < MIN_STEPS:
+            # step events (the flow-scaled E count included) and keeps its old
+            # step baseline for the next move, so the dropped E distance comes
+            # back in that move. Upstream has already advanced the fraction;
+            # --ideal-remainder carries it only once the block is accepted.
+            if max(abs(d[0]), abs(d[1]), abs(d[2]), abs(e_steps)) < MIN_STEPS:
                 dropped += 1
                 continue
+            e_rem = new_rem
             pos_steps = tsteps
             dmm = [abs(d[i]) / SPM[i] for i in range(4)]
+            if e_factor != 1.0:   # block E length uses the scaled distance
+                dmm[3] = abs(e_float) / SPM[3]
+            d[3] = e_steps
             # planner.cpp _populate_block(): when no X/Y/Z axis has at least
             # MIN_STEPS_PER_SEGMENT steps (!XYZ_HAS_ENOUGH_STEPS) the block
             # length is the E distance, even if X/Y/Z move a step or three.
@@ -172,6 +207,8 @@ def main(path, totals_only=False):
             if (set(w) != {'S'} or 'S' in novalue or not math.isfinite(w['S'])
                     or abs(w['S']) > F32_MAX or f32(w['S']) != 100):
                 refuse(lineno, cmd + ' other than S100')
+            elif cmd == 'M221':
+                e_factor = 1.0   # back to the 100% baseline
             # 100% speed and flow are this model's baseline.
         elif cmd == 'G28':
             # Simplified homing as in the replay: X/Y/Z to 0, then every axis
@@ -202,4 +239,20 @@ def main(path, totals_only=False):
         print('replay unsupported=%d' % unsupported)
         sys.exit(3)
 
-main([a for a in sys.argv[1:] if a != '--totals'][0], '--totals' in sys.argv)
+def cli(argv):
+    flow, rest, i = 100, [], 0
+    while i < len(argv):
+        if argv[i] == '--flow':
+            if i + 1 >= len(argv) or not re.fullmatch(r'[0-9]+', argv[i + 1]) \
+                    or not 1 <= int(argv[i + 1]) <= 999:
+                print('--flow takes a whole percent 1..999', file=sys.stderr)
+                sys.exit(64)
+            flow = int(argv[i + 1])
+            i += 2
+            continue
+        rest.append(argv[i])
+        i += 1
+    args = [a for a in rest if a not in ('--totals', '--ideal-remainder')]
+    main(args[0], '--totals' in rest, flow, '--ideal-remainder' in rest)
+
+cli(sys.argv[1:])

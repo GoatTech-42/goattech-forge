@@ -24,8 +24,12 @@ reviewed line by line, so an absence from this list is not a clean bill.
    to whole steps per block and carries the fraction in `Planner::e_step_remainder[]`
    into the next block. The port truncates (`ABS(esteps_float)`), so with flow below
    100% or volumetric extrusion up to one E step per block is lost, which matters most
-   on short segments. Testable on the host planner with `M221`/`M200`, but the replay
-   harness currently refuses both (only the reset forms are modelled). Not covered yet.
+   on short segments. Patch 7 (`patches/forge-e-step-remainder.patch`, PR #27) ports
+   the upstream carry exactly, and `harness-real --flow N` with test section 19 checks
+   it at reduced flow (the replay file itself still only accepts the `M221 S100` and
+   `M200 S0` resets). Upstream stores the fraction before the `MIN_STEPS_PER_SEGMENT`
+   drop, so a dropped block's fraction appears to be counted twice; test 19b pins those
+   upstream totals as a documented expected deviation (unverified on hardware).
 2. Number parsing (parser.cpp). Upstream 2.1.3 has its own saturating `dec_to_long`,
    `dec_to_ulong` and `dec_to_float` (9 significant digits, saturation instead of
    wraparound). The port uses the older conversion, so out-of-range or very long
