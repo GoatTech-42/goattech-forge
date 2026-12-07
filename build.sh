@@ -7,8 +7,8 @@
 # #74 SD-close guard, diagnostics start guard, config restore, diagnostics
 # plate generator, diagnostics menu / review screen, planner E step
 # remainder, fan kickstart resync, per-call homing current, G-code number
-# parsing, queue command fetch), and builds exactly one binary for exactly
-# one board.
+# parsing, queue command fetch, extruder-only moves), and builds exactly one
+# binary for exactly one board.
 #
 # Safety gate: build only the target matching the printer's physically
 # confirmed mainboard label and MCU. A compiled binary is not a validated
@@ -58,6 +58,9 @@ EXPECTED_PATCH10_SHA256="b97a0b6f0c3d312f9e6226d7a96acf6e6c18b95830f9c47584eb3d3
 # Patch 11: G-code queue command fetch/enqueue (queue.cpp) from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH11="patches/forge-queue-fetch.patch"
 EXPECTED_PATCH11_SHA256="ad8f57ed0647dd2cb033c48e104b9a91b61a9a8e3778c2a4b8a9ae8a901c076f"
+# Patch 12: extruder-only moves (Planner::buffer_e_move, Motion::unscaled_e_move noreset) from Marlin 2.1.3 (applied last, same strict pin)
+FORGE_PATCH12="patches/forge-unscaled-e-move.patch"
+EXPECTED_PATCH12_SHA256="d4eef9e1421953a1cc8e606124f6ccd87d3c580ac828bed20fc2518e9d16c1ce"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -68,18 +71,19 @@ EXPECTED_FORGEDIAGCPP_SHA256="505c4eda1f357a26f8df47d75f212aedf17606ee6e81cc6aaa
 EXPECTED_DWINCPP_SHA256="e042b0320c0f2df40a577a93ee33444648ea7239be1f113d4b4d125a719b702b"
 EXPECTED_DWINH_SHA256="9e9c4bee320819789f4f1af70da05761c7182012fe32ba222b20fd4c161f3476"
 EXPECTED_LANGEN_SHA256="e3c389755f03beceb4edc995ea071c32c022ddfb47681d2c2252c2102cb7be25"
-EXPECTED_PLANNERCPP_SHA256="ab57c017a814d22d8127a9e472f4288b8d132527f85bf56e25d50aa3cd8005f5"
-EXPECTED_PLANNERH_SHA256="7253cc0d03dd9ec5d5db103fbb7ab3e87c1eb249b45b827b6ac4e37a0a071e67"
+EXPECTED_PLANNERCPP_SHA256="1c9b388ddf04dc8c8d56dd5e66ac6d59da976c8ec1d3ef53fc9af3b050393434"
+EXPECTED_PLANNERH_SHA256="3a173517a434c042d6b014384f65083963aa8c9c45ee2462d0027a6729a9fa39"
 EXPECTED_FANSH_SHA256="7246b61509efd43f2f35583bf133e9dc7528e86d75ac551901f41ad9448ea1e0"
 EXPECTED_MILLIS_SHA256="bcb1a6ba68526727fa895bacb4703b5a0add48bd1522c3e89f4ae9fa840b9080"
+EXPECTED_MMU3MARLIN1_SHA256="3ebd957a174eba5a932a40e80d1f08c5a29df54afd74dd69f4f975a9b1246c73"
 EXPECTED_TMCUTILH_SHA256="e7769d6b55d6f0dc2d30c57e5c8036c93029f85e35f2924997758e921579400d"
 EXPECTED_PARSERCPP_SHA256="d2350ff07b86882bed65bad195ad384d0d8e9b4196424fb11bb5cbd852f157db"
 EXPECTED_PARSERH_SHA256="34060cc86a13266df627ddad7b610ea450fab19813bc3388a98afee5d3003239"
 EXPECTED_QUEUECPP_SHA256="92b946a245c53b091c434a8707ec1d8cb5308d574aba40bc7a65c53ec296e46e"
 EXPECTED_G28CPP_SHA256="3773c138c53edeec80e4292e96f5ef2e8a5c4a790bb01a56a56872073eb5dec2"
 EXPECTED_DELTACPP_SHA256="112e88c6ca15bdd13f8fcb17ce677503c687bd589ebf34aeb3b402bd0c0656e4"
-EXPECTED_MOTIONCPP_SHA256="7e47cf8498c8de4e09947c0ada0284d027d65541944d02f795d29078ec90ab28"
-EXPECTED_MOTIONH_SHA256="da5a393120d3c657360f0778cfa41547a77f089dfe7e39f581dcc1ef7edc3e1b"
+EXPECTED_MOTIONCPP_SHA256="5d40c97974abfa9adf56bd2105d76092d414d9eb0234bc33334061de1591cc58"
+EXPECTED_MOTIONH_SHA256="d6929827d0f4d325c45fcb7af703d011861e869081ff4223cbc530d046a5dd40"
 EXPECTED_PROBECPP_SHA256="4bc98fc381ddae8d114343cb144638f0cb09a23d8e485e01b052302597d628de"
 EXPECTED_SCARACPP_SHA256="d4cc35fa59d69b1d9e7522ea4a7a5e73cab2c968b83fedb709e4ba768b0ad20c"
 
@@ -133,6 +137,7 @@ verify_worktree_files() {
   [ "$(tree_sha256 Marlin/Configuration.h)" = "$EXPECTED_CFG_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/Configuration_adv.h)" = "$EXPECTED_ADV_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/core/millis_t.h)" = "$EXPECTED_MILLIS_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/feature/mmu3/mmu3_marlin1.cpp)" = "$EXPECTED_MMU3MARLIN1_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/feature/tmc_util.h)" = "$EXPECTED_TMCUTILH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/gcode/calibrate/G28.cpp)" = "$EXPECTED_G28CPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/gcode/parser.cpp)" = "$EXPECTED_PARSERCPP_SHA256" ] || return 1
@@ -157,6 +162,7 @@ verify_worktree_files() {
 EXPECTED_PORCELAIN=" M Marlin/Configuration.h
  M Marlin/Configuration_adv.h
  M Marlin/src/core/millis_t.h
+ M Marlin/src/feature/mmu3/mmu3_marlin1.cpp
  M Marlin/src/feature/tmc_util.h
  M Marlin/src/gcode/calibrate/G28.cpp
  M Marlin/src/gcode/parser.cpp
@@ -179,10 +185,10 @@ EXPECTED_PORCELAIN=" M Marlin/Configuration.h
 
 # Reuse a staged tree only when the pin holds AND the worktree is exactly
 # "pinned source + branding patch + pinned Forge patch", proven three ways:
-#   1. git status --porcelain is exactly the twenty expected modified files plus
+#   1. git status --porcelain is exactly the twenty-one expected modified files plus
 #      the two untracked Forge diagnostics sources
 #      (no other modified, staged or untracked entries);
-#   2. each of the twenty-two files matches its full-content sha256;
+#   2. each of the twenty-three files matches its full-content sha256;
 #   3. no ignored entries outside .pio/ (upstream .gitignore can hide named
 #      source/build inputs; only the PlatformIO output dir and reproducible
 #      Python __pycache__ bytecode caches are exempt).
@@ -303,6 +309,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE11" || fail "Forge patch 11 does not apply cleanly on top of the number parsing patch"
   git -C "$SRC" apply "$PATCH_FILE11"
   echo "Applied Forge patch $FORGE_PATCH11 (sha256 $EXPECTED_PATCH11_SHA256)"
+  PATCH_FILE12="$SCRIPT_DIR/$FORGE_PATCH12"
+  [ -f "$PATCH_FILE12" ] || fail "Forge patch 12 missing: $PATCH_FILE12"
+  ACTUAL_PATCH12_SHA256=$(sha256sum "$PATCH_FILE12" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH12_SHA256" = "$EXPECTED_PATCH12_SHA256" ] \
+    || fail "Forge patch 12 content mismatch (got $ACTUAL_PATCH12_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE12" || fail "Forge patch 12 does not apply cleanly on top of the queue fetch patch"
+  git -C "$SRC" apply "$PATCH_FILE12"
+  echo "Applied Forge patch $FORGE_PATCH12 (sha256 $EXPECTED_PATCH12_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
 fi

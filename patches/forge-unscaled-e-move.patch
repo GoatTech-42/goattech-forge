@@ -1,0 +1,127 @@
+diff --git a/Marlin/src/feature/mmu3/mmu3_marlin1.cpp b/Marlin/src/feature/mmu3/mmu3_marlin1.cpp
+index aeddcbe..5dddf3d 100644
+--- a/Marlin/src/feature/mmu3/mmu3_marlin1.cpp
++++ b/Marlin/src/feature/mmu3/mmu3_marlin1.cpp
+@@ -50,9 +50,13 @@ namespace MMU3 {
+   }
+ 
+   void extruder_move(const float delta, const float feedRate_mm_s, const bool sync/*=true*/) {
+-    motion.position.e += delta / planner.e_factor[motion.extruder];
+-    planner_line_to_current_position(feedRate_mm_s);
+-    if (sync) planner.synchronize();
++    if (sync)
++      motion.unscaled_e_move(delta, feedRate_mm_s, true); // Don't reset the runout sensor
++    else {
++      const float de = delta / planner.e_factor[motion.extruder];
++      motion.position.e += de;
++      planner.buffer_e_move(de, feedRate_mm_s, motion.extruder);
++    }
+   }
+ 
+   float move_raise_z(const float delta) {
+diff --git a/Marlin/src/module/motion.cpp b/Marlin/src/module/motion.cpp
+index ba6af71..06da0e7 100644
+--- a/Marlin/src/module/motion.cpp
++++ b/Marlin/src/module/motion.cpp
+@@ -849,10 +849,18 @@ void Motion::goto_current_position(const feedRate_t fr_mm_s/*=feedrate_mm_s*/) {
+ }
+ 
+ #if HAS_EXTRUDERS
+-  void Motion::unscaled_e_move(const float length, const feedRate_t fr_mm_s) {
+-    TERN_(HAS_FILAMENT_SENSOR, runout.reset());
+-    position.e += length / planner.e_factor[extruder];
+-    goto_current_position(fr_mm_s);
++  /**
++   * Extrude (or retract) by an unscaled length, then wait for the move to finish.
++   * The move starts from the end of the planner queue so no other axis moves,
++   * whatever leveling is active or the last move was.
++   *
++   * @param noreset  Don't reset the runout sensor
++   */
++  void Motion::unscaled_e_move(const float length, const feedRate_t fr_mm_s, const bool noreset/*=false*/) {
++    TERN_(HAS_FILAMENT_SENSOR, if (!noreset) runout.reset());
++    const float de = length / planner.e_factor[extruder];
++    position.e += de;
++    planner.buffer_e_move(de, fr_mm_s, extruder);
+     planner.synchronize();
+   }
+ #endif
+diff --git a/Marlin/src/module/motion.h b/Marlin/src/module/motion.h
+index d99edcd..0d6d6fc 100644
+--- a/Marlin/src/module/motion.h
++++ b/Marlin/src/module/motion.h
+@@ -531,7 +531,7 @@ public:
+   static void goto_current_position(const feedRate_t fr_mm_s=feedrate_mm_s);
+ 
+   #if HAS_EXTRUDERS
+-    static void unscaled_e_move(const float length, const feedRate_t fr_mm_s);
++    static void unscaled_e_move(const float length, const feedRate_t fr_mm_s, const bool noreset=false);
+   #endif
+ 
+   static void prepare_line_to_destination();
+diff --git a/Marlin/src/module/planner.cpp b/Marlin/src/module/planner.cpp
+index 848bc73..d91590b 100644
+--- a/Marlin/src/module/planner.cpp
++++ b/Marlin/src/module/planner.cpp
+@@ -3075,6 +3075,30 @@ bool Planner::buffer_line(const xyze_pos_t &cart, const feedRate_t fr_mm_s
+ 
+ } // buffer_line()
+ 
++#if HAS_EXTRUDERS
++
++  bool Planner::buffer_e_move(const float de_mm, const feedRate_t fr_mm_s, const uint8_t extruder/*=motion.extruder*/) {
++
++    // Target the planner's end position in machine space (steps to mm), changing only E.
++    // 'position.e' is in steps of the last extruder, which may differ from 'extruder'.
++    abce_pos_t target;
++    LOOP_NUM_AXES(i) target[i] = position[i] * mm_per_step[i];
++    target.e = position.e * mm_per_step[E_AXIS_N(TERN(DISTINCT_E_FACTORS, last_extruder, extruder))] + de_mm;
++
++    #if HAS_DIST_MM_ARG
++      xyze_float_t cart_dist_mm = {};
++      cart_dist_mm.e = de_mm;
++    #endif
++
++    if (!buffer_segment(target OPTARG(HAS_DIST_MM_ARG, cart_dist_mm), fr_mm_s, extruder)) return false;
++
++    // Keep the cartesian E in step with the queued move
++    TERN_(IS_KINEMATIC, position_cart.e += de_mm);
++    return true;
++  }
++
++#endif // HAS_EXTRUDERS
++
+ #if ENABLED(DIRECT_STEPPING)
+ 
+   void Planner::buffer_page(const page_idx_t page_idx, const uint8_t extruder, const uint16_t num_steps) {
+diff --git a/Marlin/src/module/planner.h b/Marlin/src/module/planner.h
+index 8d67162..46f7a35 100644
+--- a/Marlin/src/module/planner.h
++++ b/Marlin/src/module/planner.h
+@@ -1033,6 +1033,26 @@ class Planner {
+       , const PlannerHints &hints=PlannerHints()
+     );
+ 
++    #if HAS_EXTRUDERS
++      /**
++       * @fn Planner::buffer_e_move
++       *
++       * @brief Add an extruder-only movement relative to the end of the planner queue.
++       * @details Starts from the planner's own end position, so no other axis moves and
++       *          neither leveling nor kinematics need to be applied. Backlash is
++       *          unaffected (no other axis changes direction).
++       *
++       * @param de_mm     Distance to extrude (+) or retract (-) in mm of filament
++       * @param fr_mm_s   (Target) speed of the move (mm/s)
++       * @param extruder  Optional target extruder (otherwise motion.extruder)
++       *
++       * @return  false if no segment was queued due to cleaning, cold extrusion, full queue, etc.
++       */
++      static bool buffer_e_move(const float de_mm, const feedRate_t fr_mm_s
++        , const uint8_t extruder=motion.extruder
++      );
++    #endif
++
+     #if ENABLED(DIRECT_STEPPING)
+       static void buffer_page(const page_idx_t page_idx, const uint8_t extruder, const uint16_t num_steps);
+     #endif

@@ -1,0 +1,23 @@
+{
+ "source": "MarlinFirmware/Marlin tag 2.1.3 (1f3bcf236341b088251353026ab3757dd101e4d4)",
+ "planner_h_buffer_e_move": "    #if HAS_EXTRUDERS\n      /**\n       * @fn Planner::buffer_e_move\n       *\n       * @brief Add an extruder-only movement relative to the end of the planner queue.\n       * @details Starts from the planner's own end position, so no other axis moves and\n       *          neither leveling nor kinematics need to be applied. Backlash is\n       *          unaffected (no other axis changes direction).\n       *\n       * @param de_mm     Distance to extrude (+) or retract (-) in mm of filament\n       * @param fr_mm_s   (Target) speed of the move (mm/s)\n       * @param extruder  Optional target extruder (otherwise motion.extruder)\n       *\n       * @return  false if no segment was queued due to cleaning, cold extrusion, full queue, etc.\n       */\n      static bool buffer_e_move(const float de_mm, const feedRate_t fr_mm_s\n        , const uint8_t extruder=motion.extruder\n      );\n    #endif\n",
+ "planner_cpp_buffer_e_move": "#if HAS_EXTRUDERS\n\n  bool Planner::buffer_e_move(const float de_mm, const feedRate_t fr_mm_s, const uint8_t extruder/*=motion.extruder*/) {\n\n    // Target the planner's end position in machine space (steps to mm), changing only E.\n    // 'position.e' is in steps of the last extruder, which may differ from 'extruder'.\n    abce_pos_t target;\n    LOOP_NUM_AXES(i) target[i] = position[i] * mm_per_step[i];\n    target.e = position.e * mm_per_step[E_AXIS_N(TERN(DISTINCT_E_FACTORS, last_extruder, extruder))] + de_mm;\n\n    #if HAS_DIST_MM_ARG\n      xyze_float_t cart_dist_mm = {};\n      cart_dist_mm.e = de_mm;\n    #endif\n\n    if (!buffer_segment(target OPTARG(HAS_DIST_MM_ARG, cart_dist_mm), fr_mm_s, extruder)) return false;\n\n    // Keep the cartesian E in step with the queued move\n    TERN_(IS_KINEMATIC, position_cart.e += de_mm);\n    return true;\n  }\n\n#endif // HAS_EXTRUDERS\n",
+ "motion_h_unscaled_e_move": "    static void unscaled_e_move(const float length, const feedRate_t fr_mm_s, const bool noreset=false);\n",
+ "motion_cpp_unscaled_e_move": "#if HAS_EXTRUDERS\n  /**\n   * Extrude (or retract) by an unscaled length, then wait for the move to finish.\n   * The move starts from the end of the planner queue so no other axis moves,\n   * whatever leveling is active or the last move was.\n   *\n   * @param noreset  Don't reset the runout sensor\n   */\n  void Motion::unscaled_e_move(const float length, const feedRate_t fr_mm_s, const bool noreset/*=false*/) {\n    TERN_(HAS_FILAMENT_SENSOR, if (!noreset) runout.reset());\n    const float de = length / planner.e_factor[extruder];\n    position.e += de;\n    planner.buffer_e_move(de, fr_mm_s, extruder);\n    planner.synchronize();\n  }\n#endif\n",
+ "mmu3_extruder_move": "  void extruder_move(const float delta, const float feedRate_mm_s, const bool sync/*=true*/) {\n    if (sync)\n      motion.unscaled_e_move(delta, feedRate_mm_s, true); // Don't reset the runout sensor\n    else {\n      const float de = delta / planner.e_factor[motion.extruder];\n      motion.position.e += de;\n      planner.buffer_e_move(de, feedRate_mm_s, motion.extruder);\n    }\n  }\n",
+ "pause_cpp_calls": [
+  "motion.unscaled_e_move(slow_load_length, FILAMENT_CHANGE_SLOW_LOAD_FEEDRATE)",
+  "motion.unscaled_e_move(fast_load_length, FILAMENT_CHANGE_FAST_LOAD_FEEDRATE)",
+  "motion.unscaled_e_move(1, ADVANCED_PAUSE_PURGE_FEEDRATE)",
+  "motion.unscaled_e_move(purge_len, ADVANCED_PAUSE_PURGE_FEEDRATE)",
+  "motion.unscaled_e_move(-(FILAMENT_UNLOAD_PURGE_RETRACT) * mix_multiplier, (PAUSE_PARK_RETRACT_FEEDRATE) * mix_multiplier)",
+  "motion.unscaled_e_move((FILAMENT_UNLOAD_PURGE_RETRACT + FILAMENT_UNLOAD_PURGE_LENGTH) * mix_multiplier, (FILAMENT_UNLOAD_PURGE_FEEDRATE) * mix_multiplier)",
+  "motion.unscaled_e_move(unload_length * mix_multiplier, (FILAMENT_CHANGE_UNLOAD_FEEDRATE) * mix_multiplier)",
+  "motion.unscaled_e_move(retract, PAUSE_PARK_RETRACT_FEEDRATE)",
+  "motion.unscaled_e_move(-(PAUSE_PARK_RETRACT_LENGTH), feedRate_t(PAUSE_PARK_RETRACT_FEEDRATE))",
+  "motion.unscaled_e_move(PAUSE_PARK_RETRACT_LENGTH, feedRate_t(PAUSE_PARK_RETRACT_FEEDRATE))",
+  "motion.unscaled_e_move(-fwretract.settings.retract_length, fwretract.settings.retract_feedrate_mm_s)",
+  "motion.unscaled_e_move(resume_position.e, feedRate_t(PAUSE_PARK_RETRACT_FEEDRATE))",
+  "motion.unscaled_e_move(ADVANCED_PAUSE_RESUME_PRIME, feedRate_t(ADVANCED_PAUSE_PURGE_FEEDRATE))"
+ ]
+}
