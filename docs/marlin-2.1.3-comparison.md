@@ -60,8 +60,46 @@ reviewed line by line, so an absence from this list is not a clean bill.
      only, not run on hardware.
    - The replay harness refuses positive F values outside finite binary32 rather than guess; a
      negative F outside binary32 is accepted and keeps the previous feed rate.
-3. `buffer_e_move()` is missing in the port's planner. Upstream 2.1.3 queues an E-only
-   move through it. Any code path that relies on it behaves differently in the port.
+3. Extruder-only moves (planner.cpp, planner.h, motion.cpp, motion.h, mmu3_marlin1.cpp). Patch 12
+   (`patches/forge-unscaled-e-move.patch`) ports `Planner::buffer_e_move()` and
+   `Motion::unscaled_e_move(length, fr_mm_s, noreset=false)` from 2.1.3 exactly.
+   - Before patch 12 the port had no `buffer_e_move()`, and its `unscaled_e_move()` added the
+     length to `motion.position.e` and called `goto_current_position()`. That re-plans every axis
+     from `motion.position` through `buffer_line()`, so leveling and the other position modifiers
+     are applied again. 2.1.3 queues the E change with `buffer_e_move()`, which starts from the
+     planner's own end position in machine space and changes only E. No other axis moves, whatever
+     leveling is active or the last move was. In the port, when the planner's end position differed
+     from `motion.position` (for example after a leveling or fade height change since the last
+     planned move, or another pending offset), the E move also moved X, Y or Z to close the gap.
+   - Reachable on the shipped config. This item used to say only that `buffer_e_move()` was missing,
+     and it was treated as MMU3-only and unreachable. That was wrong. `ADVANCED_PAUSE_FEATURE` is on
+     and `FILAMENT_RUNOUT_SCRIPT` is `"M600"`, so filament load, unload and purge, the park retract
+     and the resume prime in pause.cpp all go through `unscaled_e_move()`. Whether a gap between the
+     two positions exists at those points on the printer was not measured.
+   - `noreset`: 2.1.3 adds it so MMU3's `extruder_move()` can move E without resetting the runout
+     sensor. Patch 12 ports that caller too: with `sync` it calls `unscaled_e_move(delta, fr, true)`,
+     otherwise it queues the move with `buffer_e_move()`. `MMU_MODEL` is off on the shipped config,
+     so this caller is not compiled. No pause.cpp call passes `noreset`, in either tree.
+   - pause.cpp is not changed. Its calls pass the same arguments as 2.1.3, except the purge after
+     loading: 2.1.3 extrudes `purge_len`, and the port's own purge block extrudes a fixed 40 mm
+     (`ADVANCED_PAUSE_CONTINUOUS_PURGE` is off, `ADVANCED_PAUSE_PURGE_LENGTH` is 50). That is a
+     separate port difference, and patch 12 leaves it as is.
+   - The new and changed code in planner.cpp, planner.h, motion.cpp, motion.h and MMU3's
+     `extruder_move()` is byte for byte the 2.1.3 code. What it depends on (`mm_per_step`,
+     `last_extruder`, `position_cart`, `HAS_DIST_MM_ARG` and the `buffer_segment()` signature)
+     already matched 2.1.3, so nothing else changed.
+   - `tests/test-unscaled-e-move.sh` checks the source against the exact 2.1.3 text
+     (`tests/fixtures/unscaled-e-move-2.1.3.json`). It then cuts `goto_current_position()`,
+     `unscaled_e_move()` and, when present, `buffer_e_move()` from the tree and builds them on the
+     host twice: against a stub planner, and against the tree's real planner.cpp with
+     harness/config (no leveling compiled in, so the planner end is set apart from
+     `motion.position` with `set_machine_position_mm()`). It checks that the queued move has no X,
+     Y or Z steps and the expected E steps, with the two positions equal and set apart, at 80% flow
+     and for a retract, and that `noreset=true` skips `runout.reset()`. With the positions set
+     apart, the port's old code queued 1 X step and 40 Z steps on the real planner. Pinned base and
+     patches 1 to 11: 21 pass, 15 fail. Patch 12: 36 pass. Upstream 2.1.3: 27 pass, and the 9
+     real-planner checks are skipped because 2.1.3 rejects the port's host config. Host simulation
+     only, not run on hardware.
 4. Fan kickstart sync and fan output source (planner.cpp, fans.h). Upstream re-syncs
    fan speeds when the kickstart time ends; the port only synced when the speed
    changed, so a kicked fan stayed at `FAN_KICKSTART_POWER` until the next speed
