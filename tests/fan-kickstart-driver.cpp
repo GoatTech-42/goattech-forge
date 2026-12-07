@@ -82,7 +82,10 @@ int main() {
     tail(1099, 128);  expect("still kicking at 99 ms", 180);
     tail(1100, 128);  expect("planner drops to S128 when the 100 ms kick ends, no speed change", 128);
     tail(1200, 128);  expect("stays at S128 afterwards", 128);
-    // M107 during a kick, then M106, with the S128 block still executing
+    // M107 during a kick, then M106, with the S128 block still executing.
+    // Documents exact 2.1.3 behavior in this host model (comparison item 9);
+    // these are not asserts of a fix. Review suggested upstream may leave the
+    // fan off here; unverified, only with FAN_KICKSTART_TIME.
     tail(2000, 0);    expect("S0 block turns the fan off", 0);
     tail(2001, 128);  expect("next S128 block kicks", 180);
     m106(0);

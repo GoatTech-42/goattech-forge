@@ -81,6 +81,18 @@ reviewed line by line, so an absence from this list is not a clean bill.
    `saved_current_mA` and has no hybrid-threshold application. The port also maps only
    X, Y on CORE restores where upstream maps X, X2, Y, Y2.
 
+9. Fan output after M107 then M106 during a kick (fans.h, planner.cpp; upstream
+   2.1.3 behavior, kept as is). Upstream Marlin 2.1.3 may leave a fan off after
+   M107 then M106 during a kick. Unverified; only with `FAN_KICKSTART_TIME`, which is
+   disabled in the shipped config. Raised in review on #28: a kick-only sync could write
+   0 and clear `kicking`, and with the planner's `tail_speed` unchanged nothing would
+   sync again. Patch 8 keeps the exact 2.1.3 code, so the port and upstream behave the
+   same here. In the host model (`tests/fan-kickstart-driver.cpp`, M106/M107 only set
+   `fans[].speed` as in the pinned `Temperature::set_fan_speed()`), the planner's sync
+   writes the executing block's `tail_speed`, so the fan stays on S128 and the sequence
+   does not leave it off. Other `Fan::sync_speeds()` callers that write `speed` (the
+   MPC and autotune paths in temperature.cpp) are not modelled. Not verified on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
