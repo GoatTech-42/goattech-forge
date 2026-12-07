@@ -30,12 +30,36 @@ reviewed line by line, so an absence from this list is not a clean bill.
    `M200 S0` resets). Upstream stores the fraction before the `MIN_STEPS_PER_SEGMENT`
    drop, so a dropped block's fraction appears to be counted twice; test 19b pins those
    upstream totals as a documented expected deviation (unverified on hardware).
-2. Number parsing (parser.cpp). Upstream 2.1.3 has its own saturating `dec_to_long`,
-   `dec_to_ulong` and `dec_to_float` (9 significant digits, saturation instead of
-   wraparound). The port uses the older conversion, so out-of-range or very long
-   numbers can parse differently. The replay harness refuses positive F values outside
-   finite binary32 rather than guess; a negative F outside binary32 is accepted and keeps
-   the previous feed rate.
+2. Number parsing (parser.cpp, parser.h, queue.cpp). Every numeric G-code parameter on the shipped config is
+   read through `value_float()`, `value_long()` and `value_ulong()`. Patch 10
+   (`patches/forge-parser-numbers.patch`) ports these readers from 2.1.3 exactly.
+   - Before patch 10 the port read values with `strtof`, `strtol` and `strtoul`, after cutting a
+     float at the first `E` or `X`. Reachable from a G-code line on the shipped config: a float
+     with 8 or more significant digits can round differently. For example `X216.08271` reads as
+     216.082703 in the port and 216.082718 in 2.1.3, one float step apart. The port's
+     `strtof` gives the nearer float, and 2.1.3's own comment documents the difference. About one in ten
+     random 5-decimal coordinates differ this way. 3-decimal coordinates read the same. A
+     negative out-of-range unsigned value reads differently too (item 11).
+   - At the reader level, `strtof` also accepts `nan`, `inf`, a leading tab and other
+     whitespace, which 2.1.3 reads as 0. A G-code parameter does not reach the readers that
+     way: `GCodeParser::valid_number()` requires the value to start with a digit, `.` or a
+     sign, and `GCODE_QUOTED_STRINGS` is off in the shipped config.
+   - Upstream 2.1.3 reads optional spaces, an optional sign, digits and one decimal point, and
+     stops at anything else. `nan` and `inf` read as 0, only spaces are skipped, integers
+     saturate at the type limits, and a float keeps 9 significant digits.
+   - Patch 10 copies upstream's `dec_sign()`, `dec_digits()`, `dec_to_ulong()`, `dec_to_long()`
+     and `dec_to_float()` into parser.cpp, and upstream's declarations, comment and value
+     readers into parser.h. Those parts of both files now match 2.1.3. The rest of
+     parser.cpp is the port's own, which differs only by a SERMOON M72/M79 case that does not apply.
+   - As in 2.1.3, queue.cpp now reads the serial line number, the checksum and a stopped G
+     command's number with `parser.dec_to_long()`, replacing `strtol()`.
+   - `tests/test-parser-numbers.sh` builds the tree's own readers on the host and checks the
+     values they return, plus `dec_to_long()` on queue.cpp-style input and the three queue.cpp
+     calls. `strtol` and `strtoul` are modelled with the 32-bit `long` of the printer's MCU.
+     Pinned base: 39 pass, 17 fail. Patch 10 and upstream 2.1.3: 63 pass. Host simulation
+     only, not run on hardware.
+   - The replay harness refuses positive F values outside finite binary32 rather than guess; a
+     negative F outside binary32 is accepted and keeps the previous feed rate.
 3. `buffer_e_move()` is missing in the port's planner. Upstream 2.1.3 queues an E-only
    move through it. Any code path that relies on it behaves differently in the port.
 4. Fan kickstart sync and fan output source (planner.cpp, fans.h). Upstream re-syncs
@@ -130,6 +154,15 @@ reviewed line by line, so an absence from this list is not a clean bill.
     `sync_speeds<true>()` then writes a queued block's `tail_speed`. Patch 8 keeps the
     exact 2.1.3 code, so the port matches upstream here. It is not tested on the host or
     on hardware.
+
+11. Negative out-of-range unsigned values (parser.cpp; upstream 2.1.3 behavior, kept as
+    is). Upstream Marlin 2.1.3 may read a large negative value as a small one. Unverified.
+    `dec_to_ulong()` saturates the digits at 4294967295 before applying the minus sign, so
+    `-4294967296` (or any larger negative) reads as 1. Its comment says it matches
+    `strtoul`, but `strtoul` returns 4294967295 for that input, and so did the port before
+    patch 10. `value_ulong()` and `value_millis()` read this way, for example `G4 P`. Patch
+    10 keeps the exact 2.1.3 code, and `tests/test-parser-numbers.sh` pins the 2.1.3
+    result as a documented deviation. Not tested on hardware.
 
 ## Port-only additions (not in upstream 2.1.3)
 

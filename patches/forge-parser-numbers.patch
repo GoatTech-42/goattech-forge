@@ -1,0 +1,145 @@
+diff --git a/Marlin/src/gcode/parser.cpp b/Marlin/src/gcode/parser.cpp
+index 50c56fc..758a51b 100644
+--- a/Marlin/src/gcode/parser.cpp
++++ b/Marlin/src/gcode/parser.cpp
+@@ -69,6 +69,58 @@ uint16_t GCodeParser::codenum;
+ // Create a global instance of the G-Code parser singleton
+ GCodeParser parser;
+ 
++// Skip spaces and read the sign. Leaves p on the first character after them.
++static bool dec_sign(const char *&p) {
++  while (*p == ' ') ++p;
++  const bool neg = (*p == '-');
++  if (neg || *p == '+') ++p;
++  return neg;
++}
++
++// Read digits, saturating at the largest uint32_t (4294967295, so 429496729 is the last safe 9-digit step)
++static uint32_t dec_digits(const char *&p) {
++  uint32_t n = 0;
++  for (uint8_t d; (d = uint8_t(*p - '0')) < 10; ++p)
++    n = (n > 429496729UL || (n == 429496729UL && d > 5)) ? UINT32_MAX : n * 10 + d;
++  return n;
++}
++
++NO_INLINE uint32_t GCodeParser::dec_to_ulong(const char *p) {
++  const bool neg = dec_sign(p);
++  const uint32_t n = dec_digits(p);
++  return neg ? 0UL - n : n;                      // Same as strtoul: a minus sign negates
++}
++
++NO_INLINE int32_t GCodeParser::dec_to_long(const char *p) {
++  const bool neg = dec_sign(p);
++  const uint32_t n = dec_digits(p);
++  if (neg) return n >= 0x80000000UL ? INT32_MIN : -int32_t(n);
++  return n > uint32_t(INT32_MAX) ? INT32_MAX : int32_t(n);
++}
++
++NO_INLINE float GCodeParser::dec_to_float(const char *p) {
++  const bool neg = dec_sign(p);
++  uint32_t mant = 0;                             // Up to 9 significant digits
++  uint8_t sig = 0, decimals = 0, extra = 0;
++  bool point = false;
++  for (;; ++p) {
++    if (*p == '.' && !point) { point = true; continue; }
++    const uint8_t d = uint8_t(*p - '0');
++    if (d >= 10) break;
++    if (sig < 9) {
++      mant = mant * 10 + d;
++      if (mant) ++sig;
++      if (point) ++decimals;
++    }
++    else if (!point) ++extra;                    // A whole digit that doesn't fit: scale up
++  }
++  float f = float(mant), scale = 1;
++  for (uint8_t i = decimals; i--;) scale *= 10;
++  f /= scale;
++  for (uint8_t i = extra; i--;) f *= 10;
++  return neg ? -f : f;
++}
++
+ /**
+  * Clear all code-seen (and value pointers)
+  *
+diff --git a/Marlin/src/gcode/parser.h b/Marlin/src/gcode/parser.h
+index c794508..5a96d33 100644
+--- a/Marlin/src/gcode/parser.h
++++ b/Marlin/src/gcode/parser.h
+@@ -253,27 +253,25 @@ public:
+   // The value as a string
+   static char* value_string() { return value_ptr; }
+ 
+-  // Float removes 'E' to prevent scientific notation interpretation
+-  static float value_float() {
+-    if (!value_ptr) return 0;
+-    char *e = value_ptr;
+-    for (;;) {
+-      const char c = *e;
+-      if (c == '\0' || c == ' ') break;
+-      if (c == 'E' || c == 'e' || c == 'X' || c == 'x') {
+-        *e = '\0';
+-        const float ret = strtof(value_ptr, nullptr);
+-        *e = c;
+-        return ret;
+-      }
+-      ++e;
+-    }
+-    return strtof(value_ptr, nullptr);
+-  }
+-
+-  // Code value as a long or ulong
+-  static int32_t value_long() { return value_ptr ? strtol(value_ptr, nullptr, 10) : 0L; }
+-  static uint32_t value_ulong() { return value_ptr ? strtoul(value_ptr, nullptr, 10) : 0UL; }
++  /**
++   * Read a number the way G-code writes it: optional spaces, an optional sign, digits and, for
++   * a float, a decimal point and more digits. Reading stops at the first other character, so an
++   * 'E' or 'X' can't turn a value into scientific notation or hex, and "nan" or "inf" read as 0.
++   *
++   * These replace strtol, strtoul and strtof, which are about 1.8 KB of flash on AVR.
++   * - Integers saturate at the limits of the type, like strtol and strtoul.
++   * - A float is the same as strtof for up to 7 significant digits. With 8 or 9 it can differ in the
++   *   last bit, and with more it can be a few bits off. Digits after the 9th are ignored, but still
++   *   scale a whole number.
++   */
++  static int32_t  dec_to_long(const char *p);
++  static uint32_t dec_to_ulong(const char *p);
++  static float    dec_to_float(const char *p);
++
++  // Code value as a float, long, or ulong
++  static float value_float() { return value_ptr ? dec_to_float(value_ptr) : 0; }
++  static int32_t value_long() { return value_ptr ? dec_to_long(value_ptr) : 0L; }
++  static uint32_t value_ulong() { return value_ptr ? dec_to_ulong(value_ptr) : 0UL; }
+ 
+   // Code value for use as time
+   static millis_t value_millis() { return value_ulong(); }
+diff --git a/Marlin/src/gcode/queue.cpp b/Marlin/src/gcode/queue.cpp
+index f410f31..db9b11e 100644
+--- a/Marlin/src/gcode/queue.cpp
++++ b/Marlin/src/gcode/queue.cpp
+@@ -485,7 +485,7 @@ void GCodeQueue::get_serial_commands() {
+             if (n2pos) npos = n2pos;
+           }
+ 
+-          const long gcode_N = strtol(npos + 1, nullptr, 10);
++          const long gcode_N = parser.dec_to_long(npos + 1);
+ 
+           // The line number must be in the correct sequence.
+           if (gcode_N != serial.last_N + 1 && !M110) {
+@@ -500,7 +500,7 @@ void GCodeQueue::get_serial_commands() {
+           if (apos) {
+             uint8_t checksum = 0, count = uint8_t(apos - command);
+             while (count) checksum ^= command[--count];
+-            if (strtol(apos + 1, nullptr, 10) != checksum) {
++            if (parser.dec_to_long(apos + 1) != checksum) {
+               gcode_line_error(F(STR_ERR_CHECKSUM_MISMATCH), p);
+               break;
+             }
+@@ -527,7 +527,7 @@ void GCodeQueue::get_serial_commands() {
+         if (marlin.isStopped()) {
+           char* gpos = strchr(command, 'G');
+           if (gpos) {
+-            switch (strtol(gpos + 1, nullptr, 10)) {
++            switch (parser.dec_to_long(gpos + 1)) {
+               case 0 ... 1:
+               TERN_(ARC_SUPPORT, case 2 ... 3:)
+               TERN_(BEZIER_CURVE_SUPPORT, case 5:)
