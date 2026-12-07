@@ -38,8 +38,19 @@ reviewed line by line, so an absence from this list is not a clean bill.
    the previous feed rate.
 3. `buffer_e_move()` is missing in the port's planner. Upstream 2.1.3 queues an E-only
    move through it. Any code path that relies on it behaves differently in the port.
-4. Fan kickstart sync (planner.cpp). Upstream re-syncs fan speeds when the kickstart
-   time ends; the port only syncs when the speed changed.
+4. Fan kickstart sync (planner.cpp, fans.h). Upstream re-syncs fan speeds when the
+   kickstart time ends; the port only syncs when the speed changed, so a kicked fan
+   stays at `FAN_KICKSTART_POWER` until the next speed change. The port's kick also
+   never ends when its end time lands on 0 (no `next_millis`), and with
+   `FAN_KICKSTART_LINEAR` the kick time rounds to 0 ms and never repeats on a speed
+   increase. `FAN_KICKSTART_TIME` is disabled in this printer's config, so none of
+   this runs on the shipped build. Patch 8 (`patches/forge-fan-kickstart-resync.patch`)
+   ports upstream's `kicking` flag, `kick_out()` and planner resync exactly, and
+   `tests/test-fan-kickstart.sh` compiles the tree's own Fan class and planner fan
+   block with kickstart enabled on the host only. One part is kept as the port has it:
+   the fan output follows `speed`, while upstream's planner sync
+   (`sync_speeds<true>()`) drives the planner's `tail_speed`. That source change
+   affects the shipped config and is item 8.
 5. Input shaping step sum (planner.cpp). Upstream sums X and Y steps for the shaping
    block check unconditionally; the port gates each on `INPUT_SHAPING_X/Y`.
 6. G29 failure handling (gcode.cpp). Both trees call `event_probe_failure()`
@@ -51,6 +62,11 @@ reviewed line by line, so an absence from this list is not a clean bill.
    (`saved` argument) and adds `apply_homing_hybrid_thrs()`; the port keeps one global
    `saved_current_mA` and has no hybrid-threshold application. The port also maps only
    X, Y on CORE restores where upstream maps X, X2, Y, Y2.
+8. Planner fan output source (fans.h). The port's planner records each block's fan
+   speed in `tail_speed`, but `Fan::sync()` always writes the current `speed`, so the
+   planner's sync re-applies the latest M106 value rather than the executing block's.
+   Upstream 2.1.3 templates `sync<use_tail_speed>()` and the planner calls
+   `sync_speeds<true>()`. Not ported: it changes fan timing on the shipped build.
 
 ## Port-only additions (not in upstream 2.1.3)
 
