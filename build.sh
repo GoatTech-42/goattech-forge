@@ -47,7 +47,7 @@ FORGE_PATCH7="patches/forge-e-step-remainder.patch"
 EXPECTED_PATCH7_SHA256="fd8d37c6618a03d3860a7ea5020e79c5dfec4003d72e421856d74fd6b7f7eb02"
 # Patch 8: fan kickstart resync from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH8="patches/forge-fan-kickstart-resync.patch"
-EXPECTED_PATCH8_SHA256="7882d242587bb1fef27ab534891dbb750ce171328255bba9374dcd8788c07c85"
+EXPECTED_PATCH8_SHA256="be8683fbc7a1741949109b7cc6457baba0f405cc7a41c7debf7dbded367d44a3"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -58,9 +58,9 @@ EXPECTED_FORGEDIAGCPP_SHA256="505c4eda1f357a26f8df47d75f212aedf17606ee6e81cc6aaa
 EXPECTED_DWINCPP_SHA256="e042b0320c0f2df40a577a93ee33444648ea7239be1f113d4b4d125a719b702b"
 EXPECTED_DWINH_SHA256="9e9c4bee320819789f4f1af70da05761c7182012fe32ba222b20fd4c161f3476"
 EXPECTED_LANGEN_SHA256="e3c389755f03beceb4edc995ea071c32c022ddfb47681d2c2252c2102cb7be25"
-EXPECTED_PLANNERCPP_SHA256="b200bcfcb2a17e8a9216fcd6dd5f513a78bc20ed9c93141145a9780a600ecdc4"
+EXPECTED_PLANNERCPP_SHA256="ab57c017a814d22d8127a9e472f4288b8d132527f85bf56e25d50aa3cd8005f5"
 EXPECTED_PLANNERH_SHA256="7253cc0d03dd9ec5d5db103fbb7ab3e87c1eb249b45b827b6ac4e37a0a071e67"
-EXPECTED_FANSH_SHA256="ba810df865c89842d78db11c48e702ff7aa443b55172ae1b98dc964b66e9f869"
+EXPECTED_FANSH_SHA256="7246b61509efd43f2f35583bf133e9dc7528e86d75ac551901f41ad9448ea1e0"
 EXPECTED_MILLIS_SHA256="bcb1a6ba68526727fa895bacb4703b5a0add48bd1522c3e89f4ae9fa840b9080"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }

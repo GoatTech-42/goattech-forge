@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Fan output timing on the shipped config (comparison item 8). Builds the
+# Fan output timing on the shipped config (comparison item 4). Builds the
 # tree's own Fan class and planner fan code against a host block queue and
 # checks the PWM trace tick by tick. With a second argument (a Marlin 2.1.3
-# tree), also traces upstream's sync<use_tail_speed> path for comparison.
+# tree), also checks that upstream gives the same trace.
 # Host simulation, not hardware.
 set -euo pipefail
 TREE="${1:?usage: test-fan-tail-trace.sh <patched-marlin-tree> [marlin-2.1.3-tree]}"
@@ -36,27 +36,21 @@ trace() {  # tree outdir variant
 fails=0
 chk() { if [ "$2" = "$3" ]; then echo "PASS: fan trace: $1"; else echo "FAIL: fan trace: $1"; echo "  got:"; sed 's/^/    /' <<<"$2"; echo "  want:"; sed 's/^/    /' <<<"$3"; fails=$((fails+1)); fi; }
 
-# Port path on the shipped config: the planner syncs when the executing block's
-# fan speed changes, but Fan::sync() writes the latest M106 value (speed). B is
-# planned with S255, yet the fan goes straight to S128 when B starts.
-PORT_SHIPPED='t=0 block=A block_fan=0 speed=0 tail_speed=0 pwm=0
-t=200 block=B block_fan=255 speed=128 tail_speed=255 pwm=152'
-chk "port, shipped config: B runs at S128 (pwm 152), S255 is never output" "$(trace "$TREE" "$OUT/port" shipped)" "$PORT_SHIPPED"
-PORT_KICK='t=0 block=A block_fan=0 speed=0 tail_speed=0 pwm=0
-t=200 block=B block_fan=255 speed=128 tail_speed=255 pwm=180
-t=300 block=B block_fan=255 speed=128 tail_speed=255 pwm=152'
-chk "port, kickstart on: kick 200-299 ms, then S128" "$(trace "$TREE" "$OUT/port" kick)" "$PORT_KICK"
-
-if [ -n "$UP" ]; then
-  UP_SHIPPED='t=0 block=A block_fan=0 speed=0 tail_speed=0 pwm=0
+# Regression for the fan output source (Marlin 2.1.3 sync<use_tail_speed>):
+# the planner's sync writes the executing block's fan speed, so B runs at the
+# S255 it was planned with even though M106 S128 was already parsed.
+SHIPPED='t=0 block=A block_fan=0 speed=0 tail_speed=0 pwm=0
 t=200 block=B block_fan=255 speed=128 tail_speed=255 pwm=255
 t=400 block=C block_fan=128 speed=128 tail_speed=128 pwm=152'
-  chk "upstream 2.1.3, shipped config: B at S255, C at S128" "$(trace "$UP" "$OUT/up" shipped)" "$UP_SHIPPED"
-  UP_KICK='t=0 block=A block_fan=0 speed=0 tail_speed=0 pwm=0
+KICK='t=0 block=A block_fan=0 speed=0 tail_speed=0 pwm=0
 t=200 block=B block_fan=255 speed=128 tail_speed=255 pwm=180
 t=300 block=B block_fan=255 speed=128 tail_speed=255 pwm=255
 t=400 block=C block_fan=128 speed=128 tail_speed=128 pwm=152'
-  chk "upstream 2.1.3, kickstart on: kick 200-299 ms, S255, then S128 at C" "$(trace "$UP" "$OUT/up" kick)" "$UP_KICK"
+chk "shipped config: B at S255 (pwm 255), then S128 (pwm 152) at C" "$(trace "$TREE" "$OUT/port" shipped)" "$SHIPPED"
+chk "kickstart on: kick 200-299 ms, S255, then S128 at C" "$(trace "$TREE" "$OUT/port" kick)" "$KICK"
+if [ -n "$UP" ]; then
+  chk "upstream 2.1.3 tree gives the same shipped trace" "$(trace "$UP" "$OUT/up" shipped)" "$SHIPPED"
+  chk "upstream 2.1.3 tree gives the same kickstart trace" "$(trace "$UP" "$OUT/up" kick)" "$KICK"
 fi
 echo "fan trace: $fails failed"
 [ "$fails" = 0 ]

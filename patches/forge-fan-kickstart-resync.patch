@@ -12,7 +12,7 @@ index 1d3cc85..6948698 100644
  constexpr bool _PENDING(const millis_t now, const millis_t start, const millis_t interval) { return (now - start) < interval; }
  #define PENDING(V...)  _PENDING(V)
 diff --git a/Marlin/src/module/fans.h b/Marlin/src/module/fans.h
-index 84004bc..4876cfc 100644
+index 84004bc..1ca2f92 100644
 --- a/Marlin/src/module/fans.h
 +++ b/Marlin/src/module/fans.h
 @@ -75,6 +75,7 @@
@@ -61,7 +61,7 @@ index 84004bc..4876cfc 100644
      #endif
  
      #if ENABLED(EXTRA_FAN_SPEED)
-@@ -173,16 +180,16 @@
+@@ -173,16 +180,18 @@
      uint8_t scaled_speed() const { return scaled_speed(speed); }
      uint8_t speed_pct_scaled() const { return ui8_to_percent(scaled_speed()); }
  
@@ -76,14 +76,65 @@ index 84004bc..4876cfc 100644
        #endif
      }
  
++    template<bool use_tail_speed>
      void sync(const millis_t &ms, const pin_t pin) {
 -      const uint8_t out = kick_out(ms);
-+      const uint8_t out = kick_out(ms, speed);
++      const uint8_t target = TERN(HAS_TAIL_FAN_SPEED, use_tail_speed ? tail_speed : speed, speed);
++      const uint8_t out = kick_out(ms, target);
        #if ENABLED(FAN_SOFT_PWM)
          UNUSED(pin);
          soft_pwm_amount = out;
+@@ -191,11 +200,45 @@
+       #endif
+     }
+ 
++    template<bool use_tail_speed = false>
+     static void sync_speeds() {
+       const millis_t ms = millis();
+-      #define FAN_SET(F) TERN_(HAS_FAN##F, fans[F].sync(ms, pin_t(PART_COOLING_FAN##F##_PIN)));
+-      REPEAT(FAN_COUNT, FAN_SET)
+-      #undef FAN_SET
++      #if HAS_FAN0
++        fans[0].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN0_PIN));
++      #endif
++      #if HAS_FAN1
++        fans[1].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN1_PIN));
++      #endif
++      #if HAS_FAN2
++        fans[2].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN2_PIN));
++      #endif
++      #if HAS_FAN3
++        fans[3].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN3_PIN));
++      #endif
++      #if HAS_FAN4
++        fans[4].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN4_PIN));
++      #endif
++      #if HAS_FAN5
++        fans[5].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN5_PIN));
++      #endif
++      #if HAS_FAN6
++        fans[6].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN6_PIN));
++      #endif
++      #if HAS_FAN7
++        fans[7].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN7_PIN));
++      #endif
++      #if HAS_FAN8
++        fans[8].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN8_PIN));
++      #endif
++      #if HAS_FAN9
++        fans[9].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN9_PIN));
++      #endif
++      #if HAS_FAN10
++        fans[10].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN10_PIN));
++      #endif
++      #if HAS_FAN11
++        fans[11].sync<use_tail_speed>(ms, pin_t(PART_COOLING_FAN11_PIN));
++      #endif
+     }
+     static void sync_speeds(uint8_t (&fanspeed)[FAN_COUNT]) {
+       FANS_LOOP(f) fans[f].speed = fanspeed[f];
 diff --git a/Marlin/src/module/planner.cpp b/Marlin/src/module/planner.cpp
-index 2bdf551..3b4a46a 100644
+index 2bdf551..848bc73 100644
 --- a/Marlin/src/module/planner.cpp
 +++ b/Marlin/src/module/planner.cpp
 @@ -1311,7 +1311,13 @@ void Planner::check_axes_activity() {
@@ -96,7 +147,7 @@ index 2bdf551..3b4a46a 100644
 +    #if FAN_KICKSTART_TIME
 +      FANS_LOOP(i) if (fans[i].kicking) fans_need_update = true;
 +    #endif
-+    if (fans_need_update) Fan::sync_speeds();
++    if (fans_need_update) Fan::sync_speeds<true>();
 +  #endif
  
    // Update hotend temperature based on extruder speed
