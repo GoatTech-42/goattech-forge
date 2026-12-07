@@ -3,9 +3,13 @@
 # 1) Builds the tree's own set_homing_current()/restore_homing_current() on the
 #    host with stub TMC drivers (Cartesian and CoreXY, single and dual X/Y/Z)
 #    and checks every motor returns to its run current after homing.
-# 2) Source contract: in homeaxis() and the other homing-current callers, no
-#    return may leave a motor at homing current (upstream scopes it with
-#    TemporaryHomingCurrent). Homing current is off in the printer config.
+# 2) When the tree has TemporaryHomingCurrent, builds it too and checks that
+#    leaving its scope (including by an early return, and nested scopes)
+#    restores every run current; a mutant with an empty destructor must fail.
+# 3) Source contract: in homeaxis() and the other homing-current callers, no
+#    return may leave a motor at homing current. A caller counts as scoped only
+#    when it uses TemporaryHomingCurrent and the guard passes (2).
+#    Homing current is off in the printer config.
 # Host simulation, not hardware.
 set -euo pipefail
 TREE="${1:?usage: test-homing-current.sh <patched-marlin-tree>}"
@@ -34,6 +38,13 @@ if 'class TemporaryHomingCurrent {' in tmc:
     s = tmc.index('  class TemporaryHomingCurrent {'); e = tmc.index('\n  };\n', s) + len('\n  };\n')
     cls = tmc[s:e]
 (out/'homing-class.inc').write_text(cls)
+(out/'guard.flag').write_text('1' if cls else '0')
+if cls:
+    # Mutant: the guard's destructor does nothing.
+    dtor = re.search(r'~TemporaryHomingCurrent\(\) \{[^{}]*\}', cls)
+    assert dtor, 'guard destructor not found'
+    mut = out/'mutant'; mut.mkdir()
+    (mut/'homing-class.inc').write_text(cls.replace(dtor.group(0), '~TemporaryHomingCurrent() {}'))
 mh = (src/'module/motion.h').read_text()
 decl = [l for l in mh.splitlines() if re.search(r'static void (set|restore)_homing_current\(', l)]
 assert len(decl) == 2, 'motion.h homing current declarations not found'
@@ -48,6 +59,8 @@ fails = 0
 def check(name, body):
     global fails
     scoped = 'TemporaryHomingCurrent' in body
+    if scoped and not cls:
+        print(f'FAIL: homing current contract: {name}: uses TemporaryHomingCurrent but tmc_util.h defines no such guard'); fails += 1; return
     if 'set_homing_current(' in body and not scoped:
         seg = body[body.index('set_homing_current('):]
         seg = seg[:seg.index('restore_homing_current(')] if 'restore_homing_current(' in seg else seg
@@ -68,10 +81,21 @@ sys.exit(1 if fails else 0)
 PY
 read -r -a CXXCMD <<<"${CXX:-c++}"
 PER=$(cat "$OUT/api.flag")
+GUARD=$(cat "$OUT/guard.flag")
 for cfg in "cartesian:" "cartesian-dual:-DTEST_DUAL" "corexy:-DTEST_COREXY" "corexy-dual:-DTEST_COREXY -DTEST_DUAL"; do
   name=${cfg%%:*}; read -r -a flags <<<"${cfg#*:}"
-  "${CXXCMD[@]}" -std=c++17 -O1 -DTEST_NAME="\"$name\"" -DPER_CALL_SAVED=$PER ${flags[@]+"${flags[@]}"} \
+  "${CXXCMD[@]}" -std=c++17 -O1 -DTEST_NAME="\"$name\"" -DPER_CALL_SAVED=$PER -DHAS_GUARD=$GUARD ${flags[@]+"${flags[@]}"} \
     -I"$OUT" -I"$TREE/Marlin/src" "$ROOT/tests/homing-current-driver.cpp" -o "$OUT/hc-$name"
   "$OUT/hc-$name" || failed=1
+  if [ "$GUARD" = 1 ]; then
+    # Same build with the guard's destructor emptied: it must fail.
+    "${CXXCMD[@]}" -std=c++17 -O1 -DTEST_NAME="\"$name-mutant\"" -DPER_CALL_SAVED=$PER -DHAS_GUARD=1 ${flags[@]+"${flags[@]}"} \
+      -I"$OUT/mutant" -I"$OUT" -I"$TREE/Marlin/src" "$ROOT/tests/homing-current-driver.cpp" -o "$OUT/hc-$name-mutant"
+    if "$OUT/hc-$name-mutant" >/dev/null; then
+      echo "FAIL: homing current: $name: empty-destructor guard mutant was not caught"; failed=1
+    else
+      echo "PASS: homing current: $name: empty-destructor guard mutant caught"
+    fi
+  fi
 done
 [ "$failed" = 0 ]

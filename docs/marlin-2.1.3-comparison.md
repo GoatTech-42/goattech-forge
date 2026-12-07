@@ -100,10 +100,12 @@ reviewed line by line, so an absence from this list is not a clean bill.
    - Shipped config: `X/Y/Z_CURRENT_HOME` equal the run currents, `EDITABLE_HOMING_CURRENT`,
      `SENSORLESS_HOMING` and `PROBING_USE_CURRENT_HOME` are off, so `HAS_HOMING_CURRENT` is
      undefined and none of this code is compiled for the printer.
-   - `tests/test-homing-current.sh` builds the tree's own set/restore functions on the host
-     with stub drivers (Cartesian and CoreXY, single and dual) and checks the homing-current
-     callers' source for exits that skip the restore. Pinned base: 60 pass, 7 fail. Patch 9
-     and upstream 2.1.3: 67 pass. No suspected upstream bug was found for this item. Host
+   - `tests/test-homing-current.sh` builds the tree's own set/restore functions and
+     `TemporaryHomingCurrent` on the host with stub drivers (Cartesian and CoreXY, single and
+     dual). It checks that leaving a guard scope, including by an early return and from
+     nested scopes, restores every run current, and that a build with the guard's destructor
+     emptied fails. It also checks the homing-current callers' source for exits that skip the
+     restore. Pinned base: 60 pass, 7 fail. Patch 9 and upstream 2.1.3: 173 pass. No suspected upstream bug was found for this item. Host
      simulation only, not run on hardware.
 
 9. Fan output after M107 then M106 during a kick (fans.h, planner.cpp; upstream

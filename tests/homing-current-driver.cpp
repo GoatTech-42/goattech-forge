@@ -83,6 +83,16 @@ static void check_run(const char *when) {
   #endif
 }
 
+#if HAS_GUARD
+  // Leave a homing scope early, as homeaxis() does on a failed BLTouch deploy
+  // or probe stow: the guard alone must put the run current back.
+  static bool bail_home(const AxisEnum a, const bool bail) {
+    const TemporaryHomingCurrent temp_current(a);
+    if (bail) return true;
+    return false;
+  }
+#endif
+
 int main() {
   // Homing current is applied while homing
   #if PER_CALL_SAVED
@@ -106,6 +116,22 @@ int main() {
   check_run("after homing X");
   home_axis(Y_AXIS); check_run("after homing Y");
   home_axis(Z_AXIS); check_run("after homing Z");
+  #if HAS_GUARD
+    {
+      const TemporaryHomingCurrent temp_current(X_AXIS);
+      expect("guard: X at homing current inside the scope", stepperX, 300);
+      {
+        const TemporaryHomingCurrent nested(X_AXIS);
+        expect("guard: nested X scope keeps homing current", stepperX, 300);
+      }
+      expect("guard: X still at homing current after the nested scope", stepperX, 300);
+    }
+    check_run("guard: after nested X scopes end");
+    bail_home(X_AXIS, true);  check_run("guard: after an early return homing X");
+    bail_home(Y_AXIS, true);  check_run("guard: after an early return homing Y");
+    bail_home(Z_AXIS, true);  check_run("guard: after an early return homing Z");
+    bail_home(Z_AXIS, false); check_run("guard: after a normal exit homing Z");
+  #endif
   printf("homing current: %s: %d failed\n", TEST_NAME, fails);
   return fails ? 1 : 0;
 }
