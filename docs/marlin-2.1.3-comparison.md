@@ -93,6 +93,17 @@ reviewed line by line, so an absence from this list is not a clean bill.
    does not leave it off. Other `Fan::sync_speeds()` callers that write `speed` (the
    MPC and autotune paths in temperature.cpp) are not modelled. Not verified on hardware.
 
+10. Fan pause override with queued fan speeds (fans.h, planner.cpp; upstream 2.1.3
+    behavior, kept as is). Upstream Marlin 2.1.3 may run a paused fan at a queued block's
+    speed until the queue empties. This is unverified, and it only applies with
+    `ADVANCED_PAUSE_FANS_PAUSE` enabled and `PARK_HEAD_ON_PAUSE` disabled. The shipped
+    config disables `ADVANCED_PAUSE_FANS_PAUSE` (and enables `PARK_HEAD_ON_PAUSE`), so it
+    cannot happen there. Raised in review on #28: `M25` calls `Fan::all_pause()`, which
+    sets `speed` to 0 but leaves queued block fan speeds as they are. The planner's
+    `sync_speeds<true>()` then writes a queued block's `tail_speed`. Patch 8 keeps the
+    exact 2.1.3 code, so the port matches upstream here. It is not tested on the host or
+    on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
