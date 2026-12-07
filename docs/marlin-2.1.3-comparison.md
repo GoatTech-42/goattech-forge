@@ -66,7 +66,36 @@ reviewed line by line, so an absence from this list is not a clean bill.
    speed in `tail_speed`, but `Fan::sync()` always writes the current `speed`, so the
    planner's sync re-applies the latest M106 value rather than the executing block's.
    Upstream 2.1.3 templates `sync<use_tail_speed>()` and the planner calls
-   `sync_speeds<true>()`. Not ported: it changes fan timing on the shipped build.
+   `sync_speeds<true>()`. Not ported in patch 8.
+
+   This path is live on the shipped config. `LASER_SYNCHRONOUS_M106_M107` is disabled,
+   so `HAS_TAIL_FAN_SPEED` is on. `FAN_MIN_PWM` is 50 and `FAN_MAX_PWM` is 255, and
+   `FAN_KICKSTART_TIME` is off. M106 only sets `fans[].speed`; the pin is written by the
+   planner's sync (and by MPC autotune). `tests/test-fan-tail-trace.sh` builds each
+   tree's own Fan class and planner fan code against a host block queue. Program:
+   M106 S0, G1 A, M106 S255, G1 B, M106 S128, G1 C, with 200 ms blocks and all three
+   queued by t=10 ms. Each row is a PWM change:
+
+   | Path | t (ms) | Block | Block fan | `speed` | `tail_speed` | PWM |
+   |---|---|---|---|---|---|---|
+   | Port, shipped | 0 | A | 0 | 0 | 0 | 0 |
+   | Port, shipped | 200 | B | 255 | 128 | 255 | 152 |
+   | 2.1.3, shipped | 0 | A | 0 | 0 | 0 | 0 |
+   | 2.1.3, shipped | 200 | B | 255 | 128 | 255 | 255 |
+   | 2.1.3, shipped | 400 | C | 128 | 128 | 128 | 152 |
+   | Port + patch 8, kickstart on | 200 | B | 255 | 128 | 255 | 180 (kick) |
+   | Port + patch 8, kickstart on | 300 | B | 255 | 128 | 255 | 152 |
+   | 2.1.3, kickstart on | 200 | B | 255 | 128 | 255 | 180 (kick) |
+   | 2.1.3, kickstart on | 300 | B | 255 | 128 | 255 | 255 |
+   | 2.1.3, kickstart on | 400 | C | 128 | 128 | 128 | 152 |
+
+   `tail_speed` differs from `speed` whenever a later M106 has been parsed but its
+   block is not executing yet. Then the port writes the newer value one block early and
+   never outputs the intermediate S255 at all. Upstream follows the executing block.
+   Kickstart start and end times are the same in both (200 to 299 ms); only the
+   post-kick target differs. So the timing difference is real, and the port's side is
+   the one that drops a commanded speed. Without patch 8, the port's kickstart row at
+   300 ms is missing: the fan holds 180 until C starts at 400 ms.
 
 ## Port-only additions (not in upstream 2.1.3)
 
