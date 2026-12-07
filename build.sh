@@ -6,7 +6,7 @@
 # branding diff plus the pinned Forge patch set (DWIN FT-Motion shaping menu,
 # #74 SD-close guard, diagnostics start guard, config restore, diagnostics
 # plate generator, diagnostics menu / review screen, planner E step
-# remainder, fan kickstart resync), and builds exactly one
+# remainder, fan kickstart resync, per-call homing current), and builds exactly one
 # binary for exactly one board.
 #
 # Safety gate: build only the target matching the printer's physically
@@ -48,6 +48,9 @@ EXPECTED_PATCH7_SHA256="fd8d37c6618a03d3860a7ea5020e79c5dfec4003d72e421856d74fd6
 # Patch 8: fan kickstart resync from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH8="patches/forge-fan-kickstart-resync.patch"
 EXPECTED_PATCH8_SHA256="be8683fbc7a1741949109b7cc6457baba0f405cc7a41c7debf7dbded367d44a3"
+# Patch 9: per-call homing current save/restore from Marlin 2.1.3 (applied last, same strict pin)
+FORGE_PATCH9="patches/forge-homing-current-per-call.patch"
+EXPECTED_PATCH9_SHA256="ece18d4b41e29dba3ccd342a8d09488bca1627160fdfce4fa578d9bcb77975c5"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -62,6 +65,13 @@ EXPECTED_PLANNERCPP_SHA256="ab57c017a814d22d8127a9e472f4288b8d132527f85bf56e25d5
 EXPECTED_PLANNERH_SHA256="7253cc0d03dd9ec5d5db103fbb7ab3e87c1eb249b45b827b6ac4e37a0a071e67"
 EXPECTED_FANSH_SHA256="7246b61509efd43f2f35583bf133e9dc7528e86d75ac551901f41ad9448ea1e0"
 EXPECTED_MILLIS_SHA256="bcb1a6ba68526727fa895bacb4703b5a0add48bd1522c3e89f4ae9fa840b9080"
+EXPECTED_TMCUTILH_SHA256="e7769d6b55d6f0dc2d30c57e5c8036c93029f85e35f2924997758e921579400d"
+EXPECTED_G28CPP_SHA256="3773c138c53edeec80e4292e96f5ef2e8a5c4a790bb01a56a56872073eb5dec2"
+EXPECTED_DELTACPP_SHA256="112e88c6ca15bdd13f8fcb17ce677503c687bd589ebf34aeb3b402bd0c0656e4"
+EXPECTED_MOTIONCPP_SHA256="7e47cf8498c8de4e09947c0ada0284d027d65541944d02f795d29078ec90ab28"
+EXPECTED_MOTIONH_SHA256="da5a393120d3c657360f0778cfa41547a77f089dfe7e39f581dcc1ef7edc3e1b"
+EXPECTED_PROBECPP_SHA256="4bc98fc381ddae8d114343cb144638f0cb09a23d8e485e01b052302597d628de"
+EXPECTED_SCARACPP_SHA256="d4cc35fa59d69b1d9e7522ea4a7a5e73cab2c968b83fedb709e4ba768b0ad20c"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -113,12 +123,19 @@ verify_worktree_files() {
   [ "$(tree_sha256 Marlin/Configuration.h)" = "$EXPECTED_CFG_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/Configuration_adv.h)" = "$EXPECTED_ADV_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/core/millis_t.h)" = "$EXPECTED_MILLIS_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/feature/tmc_util.h)" = "$EXPECTED_TMCUTILH_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/gcode/calibrate/G28.cpp)" = "$EXPECTED_G28CPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/lcd/dwin/creality/dwin.cpp)" = "$EXPECTED_DWINCPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/lcd/dwin/creality/dwin.h)" = "$EXPECTED_DWINH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/lcd/language/language_en.h)" = "$EXPECTED_LANGEN_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/delta.cpp)" = "$EXPECTED_DELTACPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/module/fans.h)" = "$EXPECTED_FANSH_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/motion.cpp)" = "$EXPECTED_MOTIONCPP_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/motion.h)" = "$EXPECTED_MOTIONH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/module/planner.cpp)" = "$EXPECTED_PLANNERCPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/module/planner.h)" = "$EXPECTED_PLANNERH_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/probe.cpp)" = "$EXPECTED_PROBECPP_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/scara.cpp)" = "$EXPECTED_SCARACPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/sd/cardreader.cpp)" = "$EXPECTED_CARDREADER_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/e3v3se/forge_diag.h)" = "$EXPECTED_FORGEDIAGH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/e3v3se/forge_diag.cpp)" = "$EXPECTED_FORGEDIAGCPP_SHA256" ] || return 1
@@ -127,22 +144,29 @@ verify_worktree_files() {
 EXPECTED_PORCELAIN=" M Marlin/Configuration.h
  M Marlin/Configuration_adv.h
  M Marlin/src/core/millis_t.h
+ M Marlin/src/feature/tmc_util.h
+ M Marlin/src/gcode/calibrate/G28.cpp
  M Marlin/src/lcd/dwin/creality/dwin.cpp
  M Marlin/src/lcd/dwin/creality/dwin.h
  M Marlin/src/lcd/language/language_en.h
+ M Marlin/src/module/delta.cpp
  M Marlin/src/module/fans.h
+ M Marlin/src/module/motion.cpp
+ M Marlin/src/module/motion.h
  M Marlin/src/module/planner.cpp
  M Marlin/src/module/planner.h
+ M Marlin/src/module/probe.cpp
+ M Marlin/src/module/scara.cpp
  M Marlin/src/sd/cardreader.cpp
 ?? Marlin/src/e3v3se/forge_diag.cpp
 ?? Marlin/src/e3v3se/forge_diag.h"
 
 # Reuse a staged tree only when the pin holds AND the worktree is exactly
 # "pinned source + branding patch + pinned Forge patch", proven three ways:
-#   1. git status --porcelain is exactly the ten expected modified files plus
+#   1. git status --porcelain is exactly the seventeen expected modified files plus
 #      the two untracked Forge diagnostics sources
 #      (no other modified, staged or untracked entries);
-#   2. each of the twelve files matches its full-content sha256;
+#   2. each of the nineteen files matches its full-content sha256;
 #   3. no ignored entries outside .pio/ (upstream .gitignore can hide named
 #      source/build inputs; only the PlatformIO output dir and reproducible
 #      Python __pycache__ bytecode caches are exempt).
@@ -239,6 +263,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE8" || fail "Forge patch 8 does not apply cleanly on top of the E step remainder patch"
   git -C "$SRC" apply "$PATCH_FILE8"
   echo "Applied Forge patch $FORGE_PATCH8 (sha256 $EXPECTED_PATCH8_SHA256)"
+  PATCH_FILE9="$SCRIPT_DIR/$FORGE_PATCH9"
+  [ -f "$PATCH_FILE9" ] || fail "Forge patch 9 missing: $PATCH_FILE9"
+  ACTUAL_PATCH9_SHA256=$(sha256sum "$PATCH_FILE9" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH9_SHA256" = "$EXPECTED_PATCH9_SHA256" ] \
+    || fail "Forge patch 9 content mismatch (got $ACTUAL_PATCH9_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE9" || fail "Forge patch 9 does not apply cleanly on top of the fan kickstart patch"
+  git -C "$SRC" apply "$PATCH_FILE9"
+  echo "Applied Forge patch $FORGE_PATCH9 (sha256 $EXPECTED_PATCH9_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
 fi
