@@ -76,10 +76,35 @@ reviewed line by line, so an absence from this list is not a clean bill.
    probe. After failed retries the port shows the Creality popup and returns
    unconditionally; upstream can continue to its completion callbacks when halt is disabled.
    `G29_SUCCESS_COMMANDS` is processed with the older `process_subcommands_now_P`.
-7. Homing current and hybrid threshold (motion.cpp). Upstream saves currents per call
-   (`saved` argument) and adds `apply_homing_hybrid_thrs()`; the port keeps one global
-   `saved_current_mA` and has no hybrid-threshold application. The port also maps only
-   X, Y on CORE restores where upstream maps X, X2, Y, Y2.
+7. Homing current and hybrid threshold (motion.cpp, motion.h, tmc_util.h, G28.cpp,
+   delta.cpp, scara.cpp, probe.cpp). Homing current is ported from 2.1.3 by patch 9
+   (`patches/forge-homing-current-per-call.patch`). Hybrid threshold is not.
+   - Before patch 9 the port kept one global `saved_current_mA` and paired explicit
+     `set_homing_current()` / `restore_homing_current()` calls. Two returns in `homeaxis()`
+     (a failed BLTouch intermediate deploy in low-speed mode, and a failed Z probe stow) skipped
+     the restore and left the motor at homing current. On CoreXY and Markforged the restore
+     mapped only X and Y, so X2 and Y2 stayed at homing current after every home.
+   - Patch 9 copies upstream's code: `set_homing_current(axis, saved)` and
+     `restore_homing_current(axis, saved)` with a caller-owned `homing_current_t`, the
+     `TemporaryHomingCurrent` scope guard in tmc_util.h, the X, X2, Y, Y2 CORE restore map,
+     and the scoped callers in `homeaxis()`, `quick_home_xy()`, `home_delta()`,
+     `home_TPARA()` and `Probe::probe_at_point()`, plus upstream's tmc_util.h include guards.
+     The homing current code in these files now matches 2.1.3. As upstream does,
+     `homeaxis()` restores the current when its homing scope ends, before the
+     `HOMING_BACKOFF_POST_MM` backoff. Before patch 9 the port restored it after that backoff.
+   - `HOMING_HYBRID_THRESHOLD` (`apply_homing_hybrid_thrs()`, `TemporaryHomingHybridThreshold`,
+     its M913 and menu parts) is a separate upstream feature and is still not ported. Upstream's
+     `TERN_(HOMING_HYBRID_THRESHOLD, ...)` lines are kept verbatim in the copied functions.
+     They compile to nothing unless the option is defined, and defining it in the port fails
+     to compile. Nothing here sets it.
+   - Shipped config: `X/Y/Z_CURRENT_HOME` equal the run currents, `EDITABLE_HOMING_CURRENT`,
+     `SENSORLESS_HOMING` and `PROBING_USE_CURRENT_HOME` are off, so `HAS_HOMING_CURRENT` is
+     undefined and none of this code is compiled for the printer.
+   - `tests/test-homing-current.sh` builds the tree's own set/restore functions on the host
+     with stub drivers (Cartesian and CoreXY, single and dual) and checks the homing-current
+     callers' source for exits that skip the restore. Pinned base: 60 pass, 7 fail. Patch 9
+     and upstream 2.1.3: 67 pass. No suspected upstream bug was found for this item. Host
+     simulation only, not run on hardware.
 
 9. Fan output after M107 then M106 during a kick (fans.h, planner.cpp; upstream
    2.1.3 behavior, kept as is). Upstream Marlin 2.1.3 may leave a fan off after

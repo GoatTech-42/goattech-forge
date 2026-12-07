@@ -1,0 +1,769 @@
+diff --git a/Marlin/src/feature/tmc_util.h b/Marlin/src/feature/tmc_util.h
+index e42a8a3..5184b84 100644
+--- a/Marlin/src/feature/tmc_util.h
++++ b/Marlin/src/feature/tmc_util.h
+@@ -476,6 +476,18 @@ void test_tmc_connection(LOGICAL_AXIS_DECL_LC(const bool, true));
+     extern homing_current_t homing_current_mA;
+   #endif
+ 
++  /**
++   * Set the homing current on the steppers that move to home an axis,
++   * then restore the previous currents when it goes out of scope.
++   */
++  class TemporaryHomingCurrent {
++    const AxisEnum axis;
++    homing_current_t saved;
++    public:
++      TemporaryHomingCurrent(const AxisEnum a) : axis(a) { motion.set_homing_current(axis, saved); }
++      ~TemporaryHomingCurrent() { motion.restore_homing_current(axis, saved); }
++  };
++
+ #endif // HAS_HOMING_CURRENT
+ 
+ #endif // HAS_TRINAMIC_CONFIG
+diff --git a/Marlin/src/gcode/calibrate/G28.cpp b/Marlin/src/gcode/calibrate/G28.cpp
+index 041d590..1b239ec 100644
+--- a/Marlin/src/gcode/calibrate/G28.cpp
++++ b/Marlin/src/gcode/calibrate/G28.cpp
+@@ -40,7 +40,7 @@
+   #include "../../feature/bedlevel/bedlevel.h"
+ #endif
+ 
+-#if ENABLED(SENSORLESS_HOMING)
++#if ANY(SENSORLESS_HOMING, HOMING_HYBRID_THRESHOLD, HAS_HOMING_CURRENT)
+   #include "../../feature/tmc_util.h"
+ #endif
+ 
+@@ -87,10 +87,16 @@
+     const float minfr = _MIN(motion.homing_feedrate(X_AXIS), motion.homing_feedrate(Y_AXIS)),
+                 fr_mm_s = HYPOT(minfr, minfr);
+ 
+-    // Set homing current to X and Y axis if defined
+-    TERN_(X_HAS_HOME_CURRENT, motion.set_homing_current(X_AXIS));
++    // Use homing current and Hybrid Threshold for X and Y until this function returns
++    TERN_(X_HAS_HOME_CURRENT, const TemporaryHomingCurrent temp_current_x(X_AXIS));
+     #if Y_HAS_HOME_CURRENT && NONE(CORE_IS_XY, MARKFORGED_XY, MARKFORGED_YX)
+-      motion.set_homing_current(Y_AXIS);
++      const TemporaryHomingCurrent temp_current_y(Y_AXIS);
++    #endif
++    #if ENABLED(HOMING_HYBRID_THRESHOLD)
++      const TemporaryHomingHybridThreshold temp_hybrid_thrs_x(X_AXIS);
++      #if NONE(CORE_IS_XY, MARKFORGED_XY, MARKFORGED_YX)
++        const TemporaryHomingHybridThreshold temp_hybrid_thrs_y(Y_AXIS);
++      #endif
+     #endif
+ 
+     #if ENABLED(SENSORLESS_HOMING)
+@@ -130,11 +136,6 @@
+ 
+     motion.position.set(0.0, 0.0);
+ 
+-    TERN_(X_HAS_HOME_CURRENT, motion.restore_homing_current(X_AXIS));
+-    #if Y_HAS_HOME_CURRENT && NONE(CORE_IS_XY, MARKFORGED_XY, MARKFORGED_YX)
+-      motion.restore_homing_current(Y_AXIS);
+-    #endif
+-
+     #if ENABLED(SENSORLESS_HOMING) && DISABLED(ENDSTOPS_ALWAYS_ON_DEFAULT)
+       TERN_(X_SENSORLESS, tmc_disable_stallguard(stepperX, stealth_states.x));
+       TERN_(X2_SENSORLESS, tmc_disable_stallguard(stepperX2, stealth_states.x2));
+diff --git a/Marlin/src/module/delta.cpp b/Marlin/src/module/delta.cpp
+index f735200..70e26fa 100644
+--- a/Marlin/src/module/delta.cpp
++++ b/Marlin/src/module/delta.cpp
+@@ -40,7 +40,7 @@
+   #include "probe.h"
+ #endif
+ 
+-#if ENABLED(SENSORLESS_HOMING)
++#if ANY(SENSORLESS_HOMING, HOMING_HYBRID_THRESHOLD, HAS_HOMING_CURRENT)
+   #include "../feature/tmc_util.h"
+   #include "stepper/indirection.h"
+ #endif
+@@ -240,17 +240,17 @@ void home_delta() {
+     #endif
+   #endif
+ 
+-  // Set homing current for all motors
+-  TERN_(HAS_HOMING_CURRENT, motion.set_homing_current(Z_AXIS));
+-
+-  // Move all carriages together linearly until an endstop is hit.
+-  motion.position.z = DIFF_TERN(HAS_BED_PROBE, delta_height + 10, probe.offset.z);
+-  motion.goto_current_position(motion.homing_feedrate(Z_AXIS));
+-  planner.synchronize();
+-  TERN_(HAS_DELTA_SENSORLESS_PROBING, endstops.report_states());
+-
+-  // Restore the homing current for all motors
+-  TERN_(HAS_HOMING_CURRENT, motion.restore_homing_current(Z_AXIS));
++  {
++    // Use the homing current and Hybrid Threshold for this move only
++    TERN_(HAS_HOMING_CURRENT, const TemporaryHomingCurrent temp_current(Z_AXIS));
++    TERN_(HOMING_HYBRID_THRESHOLD, const TemporaryHomingHybridThreshold temp_hybrid_thrs(Z_AXIS));
++
++    // Move all carriages together linearly until an endstop is hit.
++    motion.position.z = DIFF_TERN(HAS_BED_PROBE, delta_height + 10, probe.offset.z);
++    motion.goto_current_position(motion.homing_feedrate(Z_AXIS));
++    planner.synchronize();
++    TERN_(HAS_DELTA_SENSORLESS_PROBING, endstops.report_states());
++  } // Restore homing current and Hybrid Threshold
+ 
+   // Re-enable stealthChop if used. Disable diag1 pin on driver.
+   #if ENABLED(SENSORLESS_HOMING) && DISABLED(ENDSTOPS_ALWAYS_ON_DEFAULT)
+diff --git a/Marlin/src/module/motion.cpp b/Marlin/src/module/motion.cpp
+index fbd9ac8..ba6af71 100644
+--- a/Marlin/src/module/motion.cpp
++++ b/Marlin/src/module/motion.cpp
+@@ -54,7 +54,7 @@
+   #include "../feature/runout.h"
+ #endif
+ 
+-#if ENABLED(SENSORLESS_HOMING)
++#if ANY(SENSORLESS_HOMING, HOMING_HYBRID_THRESHOLD, HAS_HOMING_CURRENT)
+   #include "../feature/tmc_util.h"
+ #endif
+ 
+@@ -297,21 +297,19 @@ void Motion::report_position_projected() {
+     #define debug_current(...)
+   #endif
+ 
+-  homing_current_t saved_current_mA;
+-
+   /**
+    * Set motors to their homing / probing currents.
+-   * Currents are saved first so they can be restored afterward.
++   * Currents are saved in 'saved' so they can be restored afterward.
+    */
+-  void Motion::set_homing_current(const AxisEnum axis) {
++  void Motion::set_homing_current(const AxisEnum axis, homing_current_t &saved) {
+ 
+     #define HOMING_CURRENT(A) TERN(EDITABLE_HOMING_CURRENT, homing_current_mA.A, A##_CURRENT_HOME)
+ 
+     // Saves the running current of the motor at the moment the function is called and sets current to CURRENT_HOME
+     #define _SAVE_SET_CURRENT(A) do{ \
+-      saved_current_mA.A = stepper##A.getMilliamps(); \
++      saved.A = stepper##A.getMilliamps(); \
+       stepper##A.rms_current(HOMING_CURRENT(A)); \
+-      debug_current(F(STR_##A), saved_current_mA.A, HOMING_CURRENT(A)); \
++      debug_current(F(STR_##A), saved.A, HOMING_CURRENT(A)); \
+     }while(0)
+ 
+     #define _MAP_SAVE_SET(A) OPTCODE(A##_HAS_HOME_CURRENT, _SAVE_SET_CURRENT(A))
+@@ -459,15 +457,14 @@ void Motion::report_position_projected() {
+   } // set_homing_current()
+ 
+   /**
+-   * Restore motors to their previously-stored currents.
+-   * Always call set_homing_current() first!
++   * Restore motors to the currents saved by set_homing_current().
+    */
+-  void Motion::restore_homing_current(const AxisEnum axis) {
++  void Motion::restore_homing_current(const AxisEnum axis, const homing_current_t &saved) {
+ 
+     // Restore the saved current
+     #define _RESTORE_CURRENT(A) \
+-      stepper##A.rms_current(saved_current_mA.A); \
+-      debug_current(F(STR_##A), HOMING_CURRENT(A), saved_current_mA.A)
++      stepper##A.rms_current(saved.A); \
++      debug_current(F(STR_##A), HOMING_CURRENT(A), saved.A)
+ 
+     #define _MAP_RESTORE(A) OPTCODE(A##_HAS_HOME_CURRENT, _RESTORE_CURRENT(A))
+ 
+@@ -478,7 +475,7 @@ void Motion::report_position_projected() {
+       // CORE and Markforged kinematics
+       switch (axis) {
+         default: break;
+-        case X_AXIS: case Y_AXIS: MAP(_MAP_RESTORE, X, Y); break;
++        case X_AXIS: case Y_AXIS: MAP(_MAP_RESTORE, X, X2, Y, Y2); break;
+         case Z_AXIS: MAP(_MAP_RESTORE, Z, Z2, Z3, Z4); break;
+       }
+ 
+@@ -2535,261 +2532,265 @@ void Motion::prepare_line_to_destination() {
+       }
+     #endif
+ 
+-    //
+-    // Set a new current for the homed axis motor(s)
+-    //
+-    TERN_(HAS_HOMING_CURRENT, set_homing_current(axis));
++    {
++      //
++      // Use the homing current and Hybrid Threshold for the homing moves.
++      // Both are restored when this scope ends, including on early return.
++      //
++      TERN_(HAS_HOMING_CURRENT, const TemporaryHomingCurrent temp_current(axis));
++      TERN_(HOMING_HYBRID_THRESHOLD, const TemporaryHomingHybridThreshold temp_hybrid_thrs(axis));
++
++      //
++      // Back away to prevent an early sensorless trigger
++      //
++      #if DISABLED(DELTA) && defined(SENSORLESS_BACKOFF_MM)
++        const xyz_float_t backoff = SENSORLESS_BACKOFF_MM;
++        if ((TERN0(X_SENSORLESS, axis == X_AXIS) || TERN0(Y_SENSORLESS, axis == Y_AXIS) || TERN0(Z_SENSORLESS, axis == Z_AXIS) || TERN0(I_SENSORLESS, axis == I_AXIS) || TERN0(J_SENSORLESS, axis == J_AXIS) || TERN0(K_SENSORLESS, axis == K_AXIS)) && backoff[axis]) {
++          const float backoff_length = -ABS(backoff[axis]) * axis_home_dir;
++          if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Sensorless backoff: ", backoff_length, "mm");
++          do_homing_move(axis, backoff_length, homing_feedrate(axis));
++        }
++      #endif
+ 
+-    //
+-    // Back away to prevent an early sensorless trigger
+-    //
+-    #if DISABLED(DELTA) && defined(SENSORLESS_BACKOFF_MM)
+-      const xyz_float_t backoff = SENSORLESS_BACKOFF_MM;
+-      if ((TERN0(X_SENSORLESS, axis == X_AXIS) || TERN0(Y_SENSORLESS, axis == Y_AXIS) || TERN0(Z_SENSORLESS, axis == Z_AXIS) || TERN0(I_SENSORLESS, axis == I_AXIS) || TERN0(J_SENSORLESS, axis == J_AXIS) || TERN0(K_SENSORLESS, axis == K_AXIS)) && backoff[axis]) {
+-        const float backoff_length = -ABS(backoff[axis]) * axis_home_dir;
+-        if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Sensorless backoff: ", backoff_length, "mm");
+-        do_homing_move(axis, backoff_length, homing_feedrate(axis));
+-      }
+-    #endif
++      //
++      // Back away to prevent opposite endstop damage
++      //
++      #if !defined(SENSORLESS_BACKOFF_MM) && XY_COUNTERPART_BACKOFF_MM
++        if (!(axis_was_homed(X_AXIS) || axis_was_homed(Y_AXIS)) && (axis == X_AXIS || axis == Y_AXIS)) {
++          const AxisEnum opposite_axis = axis == X_AXIS ? Y_AXIS : X_AXIS;
++          const float backoff_length = -ABS(XY_COUNTERPART_BACKOFF_MM) * home_dir(opposite_axis);
++          do_homing_move(opposite_axis, backoff_length, homing_feedrate(opposite_axis));
++        }
++      #endif
+ 
+-    //
+-    // Back away to prevent opposite endstop damage
+-    //
+-    #if !defined(SENSORLESS_BACKOFF_MM) && XY_COUNTERPART_BACKOFF_MM
+-      if (!(axis_was_homed(X_AXIS) || axis_was_homed(Y_AXIS)) && (axis == X_AXIS || axis == Y_AXIS)) {
+-        const AxisEnum opposite_axis = axis == X_AXIS ? Y_AXIS : X_AXIS;
+-        const float backoff_length = -ABS(XY_COUNTERPART_BACKOFF_MM) * home_dir(opposite_axis);
+-        do_homing_move(opposite_axis, backoff_length, homing_feedrate(opposite_axis));
+-      }
+-    #endif
++      // Determine if a homing bump will be done and the bumps distance
++      // When homing Z with probe respect probe clearance
++      const bool use_probe_bump = TERN0(HOMING_Z_WITH_PROBE, axis == Z_AXIS && home_bump_mm(axis));
++      const float bump = axis_home_dir * (
++        use_probe_bump ? _MAX(TERN0(HOMING_Z_WITH_PROBE, Z_CLEARANCE_BETWEEN_PROBES), home_bump_mm(axis)) : home_bump_mm(axis)
++      );
+ 
+-    // Determine if a homing bump will be done and the bumps distance
+-    // When homing Z with probe respect probe clearance
+-    const bool use_probe_bump = TERN0(HOMING_Z_WITH_PROBE, axis == Z_AXIS && home_bump_mm(axis));
+-    const float bump = axis_home_dir * (
+-      use_probe_bump ? _MAX(TERN0(HOMING_Z_WITH_PROBE, Z_CLEARANCE_BETWEEN_PROBES), home_bump_mm(axis)) : home_bump_mm(axis)
+-    );
++      //
++      // Fast move towards endstop until triggered
++      //
++      const float move_length = 1.5f * max_axis_length(TERN(DELTA, Z_AXIS, axis)) * axis_home_dir;
++      if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Home Fast: ", move_length, "mm");
++      do_homing_move(axis, move_length, 0.0, !use_probe_bump);
+ 
+-    //
+-    // Fast move towards endstop until triggered
+-    //
+-    const float move_length = 1.5f * max_axis_length(TERN(DELTA, Z_AXIS, axis)) * axis_home_dir;
+-    if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Home Fast: ", move_length, "mm");
+-    do_homing_move(axis, move_length, 0.0, !use_probe_bump);
++      // If a second homing move is configured...
++      if (bump) {
++        #if ALL(HOMING_Z_WITH_PROBE, BLTOUCH)
++          if (axis == Z_AXIS && !bltouch.high_speed_mode) bltouch.stow(); // Intermediate STOW (in LOW SPEED MODE)
++        #endif
+ 
+-    // If a second homing move is configured...
+-    if (bump) {
+-      #if ALL(HOMING_Z_WITH_PROBE, BLTOUCH)
+-        if (axis == Z_AXIS && !bltouch.high_speed_mode) bltouch.stow(); // Intermediate STOW (in LOW SPEED MODE)
+-      #endif
++        // Move away from the endstop by the axis HOMING_BUMP_MM
++        if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Move Away: ", -bump, "mm");
++        do_homing_move(axis, -bump, TERN0(HOMING_Z_WITH_PROBE, (axis == Z_AXIS ? z_probe_fast_mm_s : 0)), false);
+ 
+-      // Move away from the endstop by the axis HOMING_BUMP_MM
+-      if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Move Away: ", -bump, "mm");
+-      do_homing_move(axis, -bump, TERN0(HOMING_Z_WITH_PROBE, (axis == Z_AXIS ? z_probe_fast_mm_s : 0)), false);
++        #if ENABLED(DETECT_BROKEN_ENDSTOP)
+ 
+-      #if ENABLED(DETECT_BROKEN_ENDSTOP)
++          // Check for a broken endstop
++          EndstopEnum es;
++          switch (axis) {
++            #define _ESCASE(A) case A##_AXIS: es = A##_ENDSTOP; break;
++            MAIN_AXIS_MAP(_ESCASE)
++            default: break;
++          }
+ 
+-        // Check for a broken endstop
+-        EndstopEnum es;
+-        switch (axis) {
+-          #define _ESCASE(A) case A##_AXIS: es = A##_ENDSTOP; break;
+-          MAIN_AXIS_MAP(_ESCASE)
+-          default: break;
+-        }
++          #if ENABLED(DUAL_X_CARRIAGE)
++            if (axis == X_AXIS && axis_home_dir > 0) {
++              es = X_MAX;
++              if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("DUAL_X_CARRIAGE: Homing to X_MAX");
++            }
++          #endif
+ 
+-        #if ENABLED(DUAL_X_CARRIAGE)
+-          if (axis == X_AXIS && axis_home_dir > 0) {
+-            es = X_MAX;
+-            if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("DUAL_X_CARRIAGE: Homing to X_MAX");
++          if (endstops.state(es)) {
++            SERIAL_ECHO_MSG("Bad ", C(AXIS_CHAR(axis)), " Endstop?");
++            marlin.kill(GET_TEXT_F(MSG_KILL_HOMING_FAILED));
+           }
+-        #endif
+ 
+-        if (endstops.state(es)) {
+-          SERIAL_ECHO_MSG("Bad ", C(AXIS_CHAR(axis)), " Endstop?");
+-          marlin.kill(GET_TEXT_F(MSG_KILL_HOMING_FAILED));
+-        }
++        #endif // DETECT_BROKEN_ENDSTOP
+ 
+-      #endif // DETECT_BROKEN_ENDSTOP
++        #if ALL(HOMING_Z_WITH_PROBE, BLTOUCH)
++          if (axis == Z_AXIS && !bltouch.high_speed_mode && bltouch.deploy()) {
++            bltouch.stow();
++            return; // Intermediate DEPLOY (in LOW SPEED MODE)
++          }
++        #endif
++
++        // Slow move towards endstop until triggered
++        const float rebump = bump * 2;
++        if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Re-bump: ", rebump, "mm");
++        do_homing_move(axis, rebump, get_homing_bump_feedrate(axis), true);
++      }
+ 
+       #if ALL(HOMING_Z_WITH_PROBE, BLTOUCH)
+-        if (axis == Z_AXIS && !bltouch.high_speed_mode && bltouch.deploy()) {
+-          bltouch.stow();
+-          return; // Intermediate DEPLOY (in LOW SPEED MODE)
+-        }
++        if (axis == Z_AXIS) bltouch.stow(); // The final STOW
+       #endif
+ 
+-      // Slow move towards endstop until triggered
+-      const float rebump = bump * 2;
+-      if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("Re-bump: ", rebump, "mm");
+-      do_homing_move(axis, rebump, get_homing_bump_feedrate(axis), true);
+-    }
+-
+-    #if ALL(HOMING_Z_WITH_PROBE, BLTOUCH)
+-      if (axis == Z_AXIS) bltouch.stow(); // The final STOW
+-    #endif
+-
+-    #if HAS_EXTRA_ENDSTOPS
+-      const bool pos_dir = axis_home_dir > 0;
+-      #if ENABLED(X_DUAL_ENDSTOPS)
+-        if (axis == X_AXIS) {
+-          const float adj = ABS(endstops.x2_endstop_adj);
+-          if (adj) {
+-            if (pos_dir ? (endstops.x2_endstop_adj > 0) : (endstops.x2_endstop_adj < 0)) stepper.set_x_lock(true); else stepper.set_x2_lock(true);
+-            do_homing_move(axis, pos_dir ? -adj : adj);
+-            stepper.set_x_lock(false);
+-            stepper.set_x2_lock(false);
++      #if HAS_EXTRA_ENDSTOPS
++        const bool pos_dir = axis_home_dir > 0;
++        #if ENABLED(X_DUAL_ENDSTOPS)
++          if (axis == X_AXIS) {
++            const float adj = ABS(endstops.x2_endstop_adj);
++            if (adj) {
++              if (pos_dir ? (endstops.x2_endstop_adj > 0) : (endstops.x2_endstop_adj < 0)) stepper.set_x_lock(true); else stepper.set_x2_lock(true);
++              do_homing_move(axis, pos_dir ? -adj : adj);
++              stepper.set_x_lock(false);
++              stepper.set_x2_lock(false);
++            }
+           }
+-        }
+-      #endif
+-      #if ENABLED(Y_DUAL_ENDSTOPS)
+-        if (axis == Y_AXIS) {
+-          const float adj = ABS(endstops.y2_endstop_adj);
+-          if (adj) {
+-            if (pos_dir ? (endstops.y2_endstop_adj > 0) : (endstops.y2_endstop_adj < 0)) stepper.set_y_lock(true); else stepper.set_y2_lock(true);
+-            do_homing_move(axis, pos_dir ? -adj : adj);
+-            stepper.set_y_lock(false);
+-            stepper.set_y2_lock(false);
++        #endif
++        #if ENABLED(Y_DUAL_ENDSTOPS)
++          if (axis == Y_AXIS) {
++            const float adj = ABS(endstops.y2_endstop_adj);
++            if (adj) {
++              if (pos_dir ? (endstops.y2_endstop_adj > 0) : (endstops.y2_endstop_adj < 0)) stepper.set_y_lock(true); else stepper.set_y2_lock(true);
++              do_homing_move(axis, pos_dir ? -adj : adj);
++              stepper.set_y_lock(false);
++              stepper.set_y2_lock(false);
++            }
+           }
+-        }
+-      #endif
++        #endif
+ 
+-      #if ENABLED(Z_MULTI_ENDSTOPS)
+-        if (axis == Z_AXIS) {
++        #if ENABLED(Z_MULTI_ENDSTOPS)
++          if (axis == Z_AXIS) {
+ 
+-          #if NUM_Z_STEPPERS == 2
++            #if NUM_Z_STEPPERS == 2
+ 
+-            const float adj = ABS(endstops.z2_endstop_adj);
+-            if (adj) {
+-              if (pos_dir ? (endstops.z2_endstop_adj > 0) : (endstops.z2_endstop_adj < 0))
+-                stepper.set_z1_lock(true);
+-              else
+-                stepper.set_z2_lock(true);
+-              do_homing_move(axis, pos_dir ? -adj : adj);
+-              stepper.set_z1_lock(false);
+-              stepper.set_z2_lock(false);
+-            }
++              const float adj = ABS(endstops.z2_endstop_adj);
++              if (adj) {
++                if (pos_dir ? (endstops.z2_endstop_adj > 0) : (endstops.z2_endstop_adj < 0))
++                  stepper.set_z1_lock(true);
++                else
++                  stepper.set_z2_lock(true);
++                do_homing_move(axis, pos_dir ? -adj : adj);
++                stepper.set_z1_lock(false);
++                stepper.set_z2_lock(false);
++              }
+ 
+-          #else // NUM_Z_STEPPERS >= 3
++            #else // NUM_Z_STEPPERS >= 3
+ 
+-            // Handy arrays of stepper lock function pointers
++              // Handy arrays of stepper lock function pointers
+ 
+-            typedef void (*adjustFunc_t)(const bool);
++              typedef void (*adjustFunc_t)(const bool);
+ 
+-            adjustFunc_t lock[] = ARRAY_N(NUM_Z_STEPPERS, stepper.set_z1_lock, stepper.set_z2_lock, stepper.set_z3_lock, stepper.set_z4_lock);
+-            float adj[] = ARRAY_N(NUM_Z_STEPPERS, 0, endstops.z2_endstop_adj, endstops.z3_endstop_adj, endstops.z4_endstop_adj);
++              adjustFunc_t lock[] = ARRAY_N(NUM_Z_STEPPERS, stepper.set_z1_lock, stepper.set_z2_lock, stepper.set_z3_lock, stepper.set_z4_lock);
++              float adj[] = ARRAY_N(NUM_Z_STEPPERS, 0, endstops.z2_endstop_adj, endstops.z3_endstop_adj, endstops.z4_endstop_adj);
+ 
+-            adjustFunc_t tempLock;
+-            float tempAdj;
++              adjustFunc_t tempLock;
++              float tempAdj;
+ 
+-            // Manual bubble sort by adjust value
+-            if (adj[1] < adj[0]) {
+-              tempLock = lock[0], tempAdj = adj[0];
+-              lock[0] = lock[1], adj[0] = adj[1];
+-              lock[1] = tempLock, adj[1] = tempAdj;
+-            }
+-            if (adj[2] < adj[1]) {
+-              tempLock = lock[1], tempAdj = adj[1];
+-              lock[1] = lock[2], adj[1] = adj[2];
+-              lock[2] = tempLock, adj[2] = tempAdj;
+-            }
+-            #if NUM_Z_STEPPERS >= 4
+-              if (adj[3] < adj[2]) {
+-                tempLock = lock[2], tempAdj = adj[2];
+-                lock[2] = lock[3], adj[2] = adj[3];
+-                lock[3] = tempLock, adj[3] = tempAdj;
++              // Manual bubble sort by adjust value
++              if (adj[1] < adj[0]) {
++                tempLock = lock[0], tempAdj = adj[0];
++                lock[0] = lock[1], adj[0] = adj[1];
++                lock[1] = tempLock, adj[1] = tempAdj;
+               }
+               if (adj[2] < adj[1]) {
+                 tempLock = lock[1], tempAdj = adj[1];
+                 lock[1] = lock[2], adj[1] = adj[2];
+                 lock[2] = tempLock, adj[2] = tempAdj;
+               }
+-            #endif
+-            if (adj[1] < adj[0]) {
+-              tempLock = lock[0], tempAdj = adj[0];
+-              lock[0] = lock[1], adj[0] = adj[1];
+-              lock[1] = tempLock, adj[1] = tempAdj;
+-            }
+-
+-            float d;
+-            if (pos_dir) {
+-              // Normalize adj to smallest value and do the first move
+-              (*lock[0])(true);
+-              if ((d = adj[1] - adj[0])) do_homing_move(axis, d);
+-              // Lock the second stepper for the final correction
+-              (*lock[1])(true);
+-              if ((d = adj[2] - adj[1])) do_homing_move(axis, d);
+-              #if NUM_Z_STEPPERS >= 4
+-                // Lock the third stepper for the final correction
+-                (*lock[2])(true);
+-                if ((d = adj[3] - adj[2])) do_homing_move(axis, d);
+-              #endif
+-            }
+-            else {
+               #if NUM_Z_STEPPERS >= 4
+-                (*lock[3])(true);
+-                if ((d = adj[2] - adj[3])) do_homing_move(axis, d);
++                if (adj[3] < adj[2]) {
++                  tempLock = lock[2], tempAdj = adj[2];
++                  lock[2] = lock[3], adj[2] = adj[3];
++                  lock[3] = tempLock, adj[3] = tempAdj;
++                }
++                if (adj[2] < adj[1]) {
++                  tempLock = lock[1], tempAdj = adj[1];
++                  lock[1] = lock[2], adj[1] = adj[2];
++                  lock[2] = tempLock, adj[2] = tempAdj;
++                }
+               #endif
+-              (*lock[2])(true);
+-              if ((d = adj[1] - adj[2])) do_homing_move(axis, d);
+-              (*lock[1])(true);
+-              if ((d = adj[0] - adj[1])) do_homing_move(axis, d);
+-            }
+-            CODE_N(NUM_Z_STEPPERS,
+-              stepper.set_z1_lock(false), stepper.set_z2_lock(false),
+-              stepper.set_z3_lock(false), stepper.set_z4_lock(false)
+-            );
++              if (adj[1] < adj[0]) {
++                tempLock = lock[0], tempAdj = adj[0];
++                lock[0] = lock[1], adj[0] = adj[1];
++                lock[1] = tempLock, adj[1] = tempAdj;
++              }
+ 
+-          #endif
+-        }
++              float d;
++              if (pos_dir) {
++                // Normalize adj to smallest value and do the first move
++                (*lock[0])(true);
++                if ((d = adj[1] - adj[0])) do_homing_move(axis, d);
++                // Lock the second stepper for the final correction
++                (*lock[1])(true);
++                if ((d = adj[2] - adj[1])) do_homing_move(axis, d);
++                #if NUM_Z_STEPPERS >= 4
++                  // Lock the third stepper for the final correction
++                  (*lock[2])(true);
++                  if ((d = adj[3] - adj[2])) do_homing_move(axis, d);
++                #endif
++              }
++              else {
++                #if NUM_Z_STEPPERS >= 4
++                  (*lock[3])(true);
++                  if ((d = adj[2] - adj[3])) do_homing_move(axis, d);
++                #endif
++                (*lock[2])(true);
++                if ((d = adj[1] - adj[2])) do_homing_move(axis, d);
++                (*lock[1])(true);
++                if ((d = adj[0] - adj[1])) do_homing_move(axis, d);
++              }
++              CODE_N(NUM_Z_STEPPERS,
++                stepper.set_z1_lock(false), stepper.set_z2_lock(false),
++                stepper.set_z3_lock(false), stepper.set_z4_lock(false)
++              );
+ 
+-      #endif // Z_MULTI_ENDSTOPS
++            #endif
++          }
+ 
+-      // Reset flags for X, Y, Z motor locking
+-      switch (axis) {
+-        default: break;
+-        TERN_(X_DUAL_ENDSTOPS, case X_AXIS:)
+-        TERN_(Y_DUAL_ENDSTOPS, case Y_AXIS:)
+-        TERN_(Z_MULTI_ENDSTOPS, case Z_AXIS:)
+-          stepper.set_separate_multi_axis(false);
+-      }
++        #endif // Z_MULTI_ENDSTOPS
+ 
+-    #endif // HAS_EXTRA_ENDSTOPS
++        // Reset flags for X, Y, Z motor locking
++        switch (axis) {
++          default: break;
++          TERN_(X_DUAL_ENDSTOPS, case X_AXIS:)
++          TERN_(Y_DUAL_ENDSTOPS, case Y_AXIS:)
++          TERN_(Z_MULTI_ENDSTOPS, case Z_AXIS:)
++            stepper.set_separate_multi_axis(false);
++        }
+ 
+-    #ifdef TMC_HOME_PHASE
+-      // move back to homing phase if configured and capable
+-      backout_to_tmc_homing_phase(axis);
+-    #endif
++      #endif // HAS_EXTRA_ENDSTOPS
+ 
+-    #if IS_SCARA
++      #ifdef TMC_HOME_PHASE
++        // move back to homing phase if configured and capable
++        backout_to_tmc_homing_phase(axis);
++      #endif
+ 
+-      set_axis_is_at_home(axis);
+-      sync_plan_position();
++      #if IS_SCARA
+ 
+-    #elif ENABLED(DELTA)
++        set_axis_is_at_home(axis);
++        sync_plan_position();
+ 
+-      // Delta has already moved all three towers up in G28
+-      // so here it re-homes each tower in turn.
+-      // Delta homing treats the axes as normal linear axes.
++      #elif ENABLED(DELTA)
+ 
+-      const float adjDistance = delta_endstop_adj[axis],
+-                  minDistance = (MIN_STEPS_PER_SEGMENT) * planner.mm_per_step[axis];
++        // Delta has already moved all three towers up in G28
++        // so here it re-homes each tower in turn.
++        // Delta homing treats the axes as normal linear axes.
+ 
+-      // Retrace by the amount specified in delta_endstop_adj if more than min steps.
+-      if (adjDistance * (Z_HOME_DIR) < 0 && ABS(adjDistance) > minDistance) { // away from endstop, more than min distance
+-        if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("adjDistance:", adjDistance);
+-        do_homing_move(axis, adjDistance, get_homing_bump_feedrate(axis));
+-      }
++        const float adjDistance = delta_endstop_adj[axis],
++                    minDistance = (MIN_STEPS_PER_SEGMENT) * planner.mm_per_step[axis];
+ 
+-    #else // CARTESIAN / CORE / MARKFORGED_XY / MARKFORGED_YX
++        // Retrace by the amount specified in delta_endstop_adj if more than min steps.
++        if (adjDistance * (Z_HOME_DIR) < 0 && ABS(adjDistance) > minDistance) { // away from endstop, more than min distance
++          if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("adjDistance:", adjDistance);
++          do_homing_move(axis, adjDistance, get_homing_bump_feedrate(axis));
++        }
+ 
+-      set_axis_is_at_home(axis);
+-      sync_plan_position();
++      #else // CARTESIAN / CORE / MARKFORGED_XY / MARKFORGED_YX
+ 
+-      destination[axis] = position[axis];
++        set_axis_is_at_home(axis);
++        sync_plan_position();
+ 
+-      if (DEBUGGING(LEVELING)) DEBUG_POS("> AFTER set_axis_is_at_home", position);
++        destination[axis] = position[axis];
+ 
+-    #endif
++        if (DEBUGGING(LEVELING)) DEBUG_POS("> AFTER set_axis_is_at_home", position);
++
++      #endif
++    } // Restore homing current and Hybrid Threshold
+ 
+     #if ALL(BD_SENSOR, HOMING_Z_WITH_PROBE)
+       if (axis == Z_AXIS) bdl.config_state = BDS_IDLE;
+@@ -2822,11 +2823,6 @@ void Motion::prepare_line_to_destination() {
+ 
+     if (DEBUGGING(LEVELING)) DEBUG_ECHOLNPGM("<<< homeaxis(", C(AXIS_CHAR(axis)), ")");
+ 
+-    //
+-    // Restore axis motor(s) current after homing
+-    //
+-    TERN_(HAS_HOMING_CURRENT, restore_homing_current(axis));
+-
+   } // homeaxis()
+ 
+ #endif // HAS_ENDSTOPS
+diff --git a/Marlin/src/module/motion.h b/Marlin/src/module/motion.h
+index 8b70551..d99edcd 100644
+--- a/Marlin/src/module/motion.h
++++ b/Marlin/src/module/motion.h
+@@ -86,6 +86,10 @@ constexpr float fslop = 0.0001;
+ typedef bits_t(NUM_AXES) main_axes_bits_t;
+ constexpr main_axes_bits_t main_axes_mask = _BV(NUM_AXES) - 1;
+ 
++#if HAS_HOMING_CURRENT
++  struct homing_current_t;     // tmc_util.h
++#endif
++
+ class Motion {
+ public:
+   static bool relative_mode;            // Relative Mode - G90/G91
+@@ -644,8 +648,9 @@ public:
+   #endif
+ 
+   #if HAS_HOMING_CURRENT
+-    static void set_homing_current(const AxisEnum axis);
+-    static void restore_homing_current(const AxisEnum axis);
++    // Use TemporaryHomingCurrent (tmc_util.h) to set and restore
++    static void set_homing_current(const AxisEnum axis, homing_current_t &saved);
++    static void restore_homing_current(const AxisEnum axis, const homing_current_t &saved);
+   #endif
+ 
+ private:
+diff --git a/Marlin/src/module/probe.cpp b/Marlin/src/module/probe.cpp
+index 2e896a5..f5c8e86 100644
+--- a/Marlin/src/module/probe.cpp
++++ b/Marlin/src/module/probe.cpp
+@@ -68,6 +68,10 @@
+   #endif
+ #endif
+ 
++#if ENABLED(PROBING_USE_CURRENT_HOME)
++  #include "../feature/tmc_util.h"
++#endif
++
+ #if ENABLED(MEASURE_BACKLASH_WHEN_PROBING)
+   #include "../feature/backlash.h"
+ #endif
+@@ -994,8 +998,8 @@ float Probe::probe_at_point(
+   // Move the probe to the starting XYZ
+   motion.blocking_move(npos, feedRate_t(XY_PROBE_FEEDRATE_MM_S));
+ 
+-  // Change Z motor current to homing current
+-  TERN_(PROBING_USE_CURRENT_HOME, motion.set_homing_current(Z_AXIS));
++  // Use the Z homing current until this function returns
++  TERN_(PROBING_USE_CURRENT_HOME, const TemporaryHomingCurrent temp_current(Z_AXIS));
+ 
+   float measured_z;
+ 
+@@ -1054,9 +1058,6 @@ float Probe::probe_at_point(
+ 
+   #endif // !BD_SENSOR
+ 
+-  // Restore the Z homing current
+-  TERN_(PROBING_USE_CURRENT_HOME, motion.restore_homing_current(Z_AXIS));
+-
+   return measured_z;
+ }
+ 
+diff --git a/Marlin/src/module/scara.cpp b/Marlin/src/module/scara.cpp
+index c7ee96a..27e8544 100644
+--- a/Marlin/src/module/scara.cpp
++++ b/Marlin/src/module/scara.cpp
+@@ -32,6 +32,10 @@
+ #include "motion.h"
+ #include "planner.h"
+ 
++#if ANY(HOMING_HYBRID_THRESHOLD, HAS_HOMING_CURRENT)
++  #include "../feature/tmc_util.h"
++#endif
++
+ #if ENABLED(AXEL_TPARA)
+   #include "endstops.h"
+ #endif
+@@ -257,19 +261,19 @@ float segments_per_second = DEFAULT_SEGMENTS_PER_SECOND;
+       #endif
+     #endif
+ 
+-    // Set the homing current for all motors
+-    TERN_(HAS_HOMING_CURRENT, motion.set_homing_current(Z_AXIS));
+-
+-    // Move to home, should move Z, Y, then X. Move X to near 0 (to avoid div by zero
+-    // and sign/angle stability around 0 for trigonometric functions), Y to 0 and Z to Z_MAX_LENGTH
+-    constexpr xyz_pos_t homing_pos_dir = apply_T_W_offset(xyz_pos_t({ 1, 0, Z_MAX_LENGTH }));
+-    motion.position.set(homing_pos_dir.x, homing_pos_dir.y, homing_pos_dir.z);
++    {
++      // Use the homing current and Hybrid Threshold for this move only
++      TERN_(HAS_HOMING_CURRENT, const TemporaryHomingCurrent temp_current(Z_AXIS));
++      TERN_(HOMING_HYBRID_THRESHOLD, const TemporaryHomingHybridThreshold temp_hybrid_thrs(Z_AXIS));
+ 
+-    motion.goto_current_position(motion.homing_feedrate(Z_AXIS));
+-    planner.synchronize();
++      // Move to home, should move Z, Y, then X. Move X to near 0 (to avoid div by zero
++      // and sign/angle stability around 0 for trigonometric functions), Y to 0 and Z to Z_MAX_LENGTH
++      constexpr xyz_pos_t homing_pos_dir = apply_T_W_offset(xyz_pos_t({ 1, 0, Z_MAX_LENGTH }));
++      motion.position.set(homing_pos_dir.x, homing_pos_dir.y, homing_pos_dir.z);
+ 
+-    // Restore the homing current for all motors
+-    TERN_(HAS_HOMING_CURRENT, motion.restore_homing_current(Z_AXIS));
++      motion.goto_current_position(motion.homing_feedrate(Z_AXIS));
++      planner.synchronize();
++    } // Restore homing current and Hybrid Threshold
+ 
+     // Re-enable stealthChop if used. Disable diag1 pin on driver.
+     #if ENABLED(SENSORLESS_HOMING)
