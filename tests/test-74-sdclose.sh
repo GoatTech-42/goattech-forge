@@ -85,7 +85,13 @@ need(re.search(r'void CardReader::closefile\(const bool store_location[^)]*\) \{
 need(re.search(r'flag\.sdprinting = true;', card) is not None, "card sets sdprinting on print start")
 need('SD_MAX_READ_ERRORS 5' in queue and 'abortFilePrintNow' in queue,
      "closed-file reads -> -1, 5 errors -> abortFilePrintNow (real kill chain)")
-need(re.search(r'if \(card\.eof\(\)\)\s*card\.fileHasFinished\(\)', queue) is not None,
+# One-line form (port), or the 2.1.3 braced form: optional comment line, the
+# call, optional CREALITY_RTS hook, closing brace. The call is required in both.
+eof_finish = (r'if \(card\.eof\(\)\)\s*card\.fileHasFinished\(\)'
+              r'|if \(card\.eof\(\)\)\s*\{[ \t]*\n(?:[ \t]*//[^\n]*\n)?'
+              r'[ \t]*card\.fileHasFinished\(\);[ \t]*\n'
+              r'(?:[ \t]*TERN_\(CREALITY_RTS, RTS_FileHasFinished\(\)\);[ \t]*\n)?[ \t]*\}')
+need(re.search(eof_finish, queue) is not None,
      "queue.cpp EOF finish check still present (unchanged)")
 need('if (!Marlin::printJobOngoing() && !Marlin::printingIsPaused())' in dwin, "guard predicate present in dwin.cpp")
 

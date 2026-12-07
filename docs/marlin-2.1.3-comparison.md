@@ -186,6 +186,11 @@ reviewed line by line, so an absence from this list is not a clean bill.
       these compile to nothing. The unused globals `SD_ReadTimeout`, `SD_Card_status` and
       `sd_printing_autopause` and upstream's comments come across as well. sovol_rts.h also
       declares `sd_printing_autopause`; sovol_rts is not compiled on the shipped config.
+    - `tests/test-74-sdclose.sh` checked the end of file call in the port's one-line form,
+      `if (card.eof()) card.fileHasFinished();`. 2.1.3 braces it and adds the
+      `RTS_FileHasFinished()` hook, so the check now accepts that braced form as well and
+      still requires the `card.fileHasFinished()` call under `card.eof()`.
+      `tests/test-74-sdclose-contract.sh` checks that removing the call fails it in both forms.
     - Items 13 and 14 are two more changes in the same file that look like upstream bugs.
     - `tests/test-queue-fetch.sh` cuts `enqueue_now_P()`, `enqueue_one_now()`, the critical
       command check and the head of `get_sdcard_commands()` from the tree's queue.cpp, and
