@@ -21,6 +21,10 @@
 #      step is dropped from accepted blocks, as in Marlin 2.1.3; 19b pins the
 #      upstream totals when short segments are dropped (documented expected
 #      deviation from the ideal value).
+#  20. Number reader: harness and model read numbers with the tree's own reader
+#      (2.1.3 dec_to_float() once patch 10 is in the tree), so G1 X167.78125 is
+#      13422 X steps at 80 steps/mm as in the firmware, not the 13423 that
+#      strtof() gives; a corpus of 5-decimal coordinates agrees on every block's steps.
 # Host simulation only: no stepper ISR, no heaters, no time. Not hardware
 # validation.
 set -u
@@ -37,6 +41,10 @@ rc=$?; [ $rc = 0 ] || sed 's/^/  build: /' "$OUT/build.log"
 chk $rc "real planner harness builds"
 [ $rc = 0 ] || { echo "RESULT: $fails failure(s)"; exit 1; }
 H="$OUT/harness-real"
+# The tree's firmware number reader decides how both programs read G-code
+# numbers (sections 17 and 20): 2.1.3's dec_to_float() with patch 10, else strtof().
+if grep -q 'GCodeParser::dec_to_float(' "$TREE/Marlin/src/gcode/parser.cpp"; then TREE_READER=dec_to_float; else TREE_READER=strtof; fi
+export FORGE_REPLAY_READER=$TREE_READER
 
 # --- 1. fixture vs model, block by block
 "$H" --gcode "$FIX/replay-small.gcode" --blocks >"$OUT/fix.txt"; chk $? "fixture replays (exit 0)"
@@ -101,12 +109,6 @@ grep -qx 'unsupported line 5: G2' "$OUT/neg3.txt"; chk $? "unsupported command i
 "$H" --gcode "$FIX/replay-parse.gcode" --blocks >"$OUT/parse.txt"; chk $? "parser edge-case fixture replays (exit 0)"
 grep -qx 'replay file=replay-parse.gcode lines=15 moves=5 rejected=0 blocks=4 ignored=1 unsupported=0' "$OUT/parse.txt"; chk $? "M117 text is ignored, not parsed (5 moves, 4 blocks, 1 ignored)"
 python3 "$REF" "$FIX/replay-parse.gcode" >"$OUT/parse.ref"; chk $? "model reads the parser edge-case fixture"
-# Patch 10 reads numbers with its own reader, not strtof. An 8-digit value can land one
-# float step away, so harness and model must both use that reader (167.78125 -> 13422 steps).
-"$H" --gcode "$FIX/replay-halfstep.gcode" --blocks >"$OUT/half.txt"; chk $? "8-digit X word replays (exit 0)"
-python3 "$REF" "$FIX/replay-halfstep.gcode" >"$OUT/half.ref"; chk $? "model reads the 8-digit X word"
-grep -qx 'rblock 0 steps=13422,0,0,0 mm=167.775 nominal_speed=10.00' "$OUT/half.txt"; chk $? "harness reads X167.78125 as 13422 X steps"
-grep -qx 'rblock 0 steps=13422,0,0,0 mm=167.775 nominal_speed=10.00' "$OUT/half.ref"; chk $? "model reads X167.78125 as 13422 X steps"
 diff <(grep '^rblock ' "$OUT/parse.txt" | sed 's/ nominal_speed=.*//') <(grep '^rblock ' "$OUT/parse.ref" | sed 's/ nominal_speed=.*//') >"$OUT/parse.diff"
 chk $? "X10E2, G1X20, M117 text and a 1-step deferral give the same blocks in harness and model"
 sed 's/^/  /' "$OUT/parse.diff" | head -10
@@ -388,16 +390,39 @@ for g in G0 G1; do
   grep -qx 'rblock 1 steps=400,0,0,0 mm=5.000 nominal_speed=10.00' "$OUT/$n.h"; chk $? "harness keeps prior feed after overflowing F in $g"
   grep -qx 'rblock 1 steps=400,0,0,0 mm=5.000 nominal_speed=10.00' "$OUT/$n.m"; chk $? "model keeps prior feed after overflowing F in $g"
 done
-# 17. Patch 10's reader keeps 9 digits and scales the rest, so it no longer rounds at strtof's exact
-# binary32 midpoint (340282356779733661637539395458142568448 reads as finite there). The overflow
-# edge is now where the scaling multiply reaches infinity; both programs share that reader.
+# 17. The tree's number reader decides the overflow boundary. strtof() rounds
+#     the decimal directly to binary32, so ...568448 already overflows. 2.1.3's
+#     dec_to_float() keeps 9 significant digits and scales by 10 in binary32,
+#     so every token up to mantissa 340282415 (then 30 zeros) reads as the
+#     largest finite float, and 340282416 is the first that overflows.
+if [ "$TREE_READER" = dec_to_float ]; then
+for g in G0 G1; do
+  for f in 340282356779733661637539395458142568447 340282356779733661637539395458142568448 340282356779733661637539395458142568449 340282415000000000000000000000000000000; do
+    n="feedbelowoverflow$g$f"
+    run_pair "$n" "G90\nM82\n$g X10 F$f\n"
+    [ "$hrc" = 0 ] && [ "$mrc" = 0 ]; chk $? "both accept finite F$f in $g (dec_to_float)"
+    both_steps "$n" '800,0,0,0' "finite boundary F$f keeps valid motion in $g"
+    diff <(grep '^rblock ' "$OUT/$n.h") <(grep '^rblock ' "$OUT/$n.m") >/dev/null; chk $? "finite boundary F$f blocks agree in $g"
+  done
+  for f in 340282416000000000000000000000000000000 340282416779733661637539395458142568447; do
+    n="feedatoverflow$g$f"
+    run_pair "$n" "G90\nM82\nG1 X5 F600\n$g X50 F$f\nG1 X10\n"
+    [ "$hrc" = 3 ] && [ "$mrc" = 3 ]; chk $? "both refuse F$f in $g (dec_to_float overflows)"
+    [ "$(steps_of "$OUT/$n.h")" = 800,0,0,0 ] && [ "$(steps_of "$OUT/$n.m")" = 800,0,0,0 ]; chk $? "refused boundary F leaves position unchanged in $g"
+    for program in h m; do
+      grep -qx 'rblock 1 steps=400,0,0,0 mm=5.000 nominal_speed=10.00' "$OUT/$n.$program"; chk $? "$program keeps prior feed after F$f in $g"
+    done
+  done
+done
+else
+# strtof(): direct decimal-to-binary32 rounding decides the overflow boundary.
 for g in G0 G1; do
   n="feedbelowoverflow$g"
   run_pair "$n" "G90\nM82\n$g X10 F340282356779733661637539395458142568447\n"
   [ "$hrc" = 0 ] && [ "$mrc" = 0 ]; chk $? "both accept finite F just below overflow in $g"
   both_steps "$n" '800,0,0,0' "finite boundary F keeps valid motion in $g"
   diff <(grep '^rblock ' "$OUT/$n.h") <(grep '^rblock ' "$OUT/$n.m") >/dev/null; chk $? "finite boundary F blocks agree in $g"
-  for f in 400000000000000000000000000000000000000 4000000000000000000000000000000000000000; do
+  for f in 340282356779733661637539395458142568448 340282356779733661637539395458142568449; do
     n="feedatoverflow$g$f"
     run_pair "$n" "G90\nM82\nG1 X5 F600\n$g X50 F$f\nG1 X10\n"
     [ "$hrc" = 3 ] && [ "$mrc" = 3 ]; chk $? "both refuse F$f in $g"
@@ -407,6 +432,7 @@ for g in G0 G1; do
     done
   done
 done
+fi
 # 18. Only the generated M200 S0 reset joins the supported subset.
 run_pair linearreset "G90\nM82\nM200 S0\nG1 X10 E1 F600\n"
 [ "$hrc" = 0 ] && [ "$mrc" = 0 ]; chk $? "both accept linear-E M200 S0 reset"
@@ -563,6 +589,45 @@ python3 "$REF" --flow 90 "$OUT/eremreset.gcode" >"$OUT/eremreset.m" 2>/dev/null;
 # 715 * 0.9 = 643.5 -> 644 (remainder -0.5), then 715 at 100% - 0.5 = 714.5 -> 715
 [ $hrc = 0 ] && [ $mrc = 0 ] && [ "$(steps_of "$OUT/eremreset.h")" = 1600,0,0,1359 ] && [ "$(steps_of "$OUT/eremreset.m")" = 1600,0,0,1359 ]
 chk $? "flow 90% then M221 S100: E 644 + 715 = 1359 in harness and model ($(steps_of "$OUT/eremreset.h"), $(steps_of "$OUT/eremreset.m"))"
+
+# 20. Number reader (Marlin 2.1.3 dec_to_float, patch 10). The harness must
+#     use the tree's reader, and the model the same one.
+[ "$("$H" --reader 2>/dev/null)" = "$TREE_READER" ]; chk $? "harness reads numbers with the tree's reader ($TREE_READER)"
+grep -qx "replay reader=$TREE_READER" "$OUT/fix.txt"; chk $? "fixture replay reports reader=$TREE_READER"
+# 167.78125 needs 8 significant digits. dec_to_float computes 16778125 / 1e5
+# in binary32 = 167.781235f (0x1.4f8ffep+7); 167.781235f * 80 = 13422.499 ->
+# 13422. strtof gives 167.78125f exactly, * 80 = 13422.5 -> 13423.
+if [ "$TREE_READER" = dec_to_float ]; then hs=13422; else hs=13423; fi
+for g in G0 G1; do
+  run_pair "halfstep$g" "G90\nM82\n$g X167.78125 F600\n"
+  both_steps "halfstep$g" "$hs,0,0,0" "$g X167.78125 F600 reads as the firmware does ($TREE_READER)"
+done
+# Steps only: the printed block length (mm, 3 decimals) is the model's own
+# binary64 length and can differ from the planner's binary32 one in the last
+# printed digit on long moves.
+blocksteps(){ sed -n 's/^\(rblock [0-9]* steps=[0-9,-]*\) .*/\1/p; /^replay steps=/p' "$1"; }
+run_pair halfstepback 'G90\nM82\nG1 X167.78125 F600\nG1 X0\nG1 X167.78125\n'
+grep -c "^rblock [0-9]* steps=$hs,0,0,0 " "$OUT/halfstepback.h" | grep -qx 3; chk $? "harness: X167.78125 there, back and there again is $hs X steps each way"
+diff <(blocksteps "$OUT/halfstepback.h") <(blocksteps "$OUT/halfstepback.m") >/dev/null; chk $? "model agrees on every block's steps for X167.78125 there and back"
+# Corpus: 5-decimal X/Y/E coordinates (about 1 in 10 read one float step away
+# from strtof), every block compared.
+python3 - "$OUT/corpus.gcode" <<'PYC'
+import random, sys
+r = random.Random(20261207)
+with open(sys.argv[1], 'w') as f:
+    f.write('G90\nM82\nG1 F3000\n')
+    e = 0.0
+    for _ in range(300):
+        e += r.randint(1, 50000) / 1e5
+        f.write('G1 X%d.%05d Y%d.%05d E%.5f\n' % (r.randint(5, 215), r.randint(0, 99999), r.randint(5, 215), r.randint(0, 99999), e))
+PYC
+"$H" --gcode "$OUT/corpus.gcode" --blocks >"$OUT/corpus.h" 2>&1; hrc=$?
+python3 "$REF" "$OUT/corpus.gcode" >"$OUT/corpus.m" 2>"$OUT/corpus.merr"; mrc=$?
+[ $hrc = 0 ] && [ $mrc = 0 ]; chk $? "5-decimal corpus replays in harness and model (exit $hrc, $mrc)"
+# Steps only, as above.
+diff <(blocksteps "$OUT/corpus.h") <(blocksteps "$OUT/corpus.m") >/dev/null
+chk $? "5-decimal corpus: every block's steps and the totals agree ($(steps_of "$OUT/corpus.h"))"
+[ "$(grep -c '^rblock ' "$OUT/corpus.h")" = 300 ]; chk $? "5-decimal corpus: 300 blocks"
 
 echo "NOTE: host simulation of the real planner; no hardware validation."
 [ $fails = 0 ] && echo "RESULT: all checks passed" || echo "RESULT: $fails failure(s)"
