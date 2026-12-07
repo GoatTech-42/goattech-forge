@@ -7,7 +7,8 @@
 # #74 SD-close guard, diagnostics start guard, config restore, diagnostics
 # plate generator, diagnostics menu / review screen, planner E step
 # remainder, fan kickstart resync, per-call homing current, G-code number
-# parsing), and builds exactly one binary for exactly one board.
+# parsing, queue command fetch), and builds exactly one binary for exactly
+# one board.
 #
 # Safety gate: build only the target matching the printer's physically
 # confirmed mainboard label and MCU. A compiled binary is not a validated
@@ -54,6 +55,9 @@ EXPECTED_PATCH9_SHA256="ece18d4b41e29dba3ccd342a8d09488bca1627160fdfce4fa578d9bc
 # Patch 10: G-code number parsing (dec_to_long/ulong/float) from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH10="patches/forge-parser-numbers.patch"
 EXPECTED_PATCH10_SHA256="b97a0b6f0c3d312f9e6226d7a96acf6e6c18b95830f9c47584eb3d306bfbafb9"
+# Patch 11: G-code queue command fetch/enqueue (queue.cpp) from Marlin 2.1.3 (applied last, same strict pin)
+FORGE_PATCH11="patches/forge-queue-fetch.patch"
+EXPECTED_PATCH11_SHA256="ad8f57ed0647dd2cb033c48e104b9a91b61a9a8e3778c2a4b8a9ae8a901c076f"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -71,7 +75,7 @@ EXPECTED_MILLIS_SHA256="bcb1a6ba68526727fa895bacb4703b5a0add48bd1522c3e89f4ae9fa
 EXPECTED_TMCUTILH_SHA256="e7769d6b55d6f0dc2d30c57e5c8036c93029f85e35f2924997758e921579400d"
 EXPECTED_PARSERCPP_SHA256="d2350ff07b86882bed65bad195ad384d0d8e9b4196424fb11bb5cbd852f157db"
 EXPECTED_PARSERH_SHA256="34060cc86a13266df627ddad7b610ea450fab19813bc3388a98afee5d3003239"
-EXPECTED_QUEUECPP_SHA256="1efe922df70856f0806aec8cea70b7c110adc0e215d19d978ec8bd705cd59839"
+EXPECTED_QUEUECPP_SHA256="92b946a245c53b091c434a8707ec1d8cb5308d574aba40bc7a65c53ec296e46e"
 EXPECTED_G28CPP_SHA256="3773c138c53edeec80e4292e96f5ef2e8a5c4a790bb01a56a56872073eb5dec2"
 EXPECTED_DELTACPP_SHA256="112e88c6ca15bdd13f8fcb17ce677503c687bd589ebf34aeb3b402bd0c0656e4"
 EXPECTED_MOTIONCPP_SHA256="7e47cf8498c8de4e09947c0ada0284d027d65541944d02f795d29078ec90ab28"
@@ -291,6 +295,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE10" || fail "Forge patch 10 does not apply cleanly on top of the homing current patch"
   git -C "$SRC" apply "$PATCH_FILE10"
   echo "Applied Forge patch $FORGE_PATCH10 (sha256 $EXPECTED_PATCH10_SHA256)"
+  PATCH_FILE11="$SCRIPT_DIR/$FORGE_PATCH11"
+  [ -f "$PATCH_FILE11" ] || fail "Forge patch 11 missing: $PATCH_FILE11"
+  ACTUAL_PATCH11_SHA256=$(sha256sum "$PATCH_FILE11" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH11_SHA256" = "$EXPECTED_PATCH11_SHA256" ] \
+    || fail "Forge patch 11 content mismatch (got $ACTUAL_PATCH11_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE11" || fail "Forge patch 11 does not apply cleanly on top of the number parsing patch"
+  git -C "$SRC" apply "$PATCH_FILE11"
+  echo "Applied Forge patch $FORGE_PATCH11 (sha256 $EXPECTED_PATCH11_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
 fi

@@ -29,7 +29,7 @@ class PatchPins(unittest.TestCase):
         self.build.write_text(self.build.read_text().replace(old, new))
 
     def test_clean(self):
-        self.assertEqual(pins.verify(self.root), 10)
+        self.assertEqual(pins.verify(self.root), 11)
 
     def test_e_step_remainder_last(self):
         # The planner patch is pinned as patch 7 and applied after the menu patch.
@@ -95,6 +95,23 @@ class PatchPins(unittest.TestCase):
 
     def test_patch10_tamper(self):
         path = self.root/'patches/forge-parser-numbers.patch'
+        path.write_bytes(path.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
+            pins.verify(self.root)
+
+    def test_queue_fetch_last(self):
+        # The queue fetch patch is pinned as patch 11 and applied after patch 10.
+        build = self.build.read_text()
+        self.assertIn('FORGE_PATCH11="patches/forge-queue-fetch.patch"', build)
+        self.assertLess(build.index('apply "$PATCH_FILE10"'), build.index('apply "$PATCH_FILE11"'))
+
+    def test_missing_patch11_declaration(self):
+        self.edit('FORGE_PATCH11=', 'OLD_PATCH11=')
+        with self.assertRaisesRegex(ValueError, 'exactly one'):
+            pins.verify(self.root)
+
+    def test_patch11_tamper(self):
+        path = self.root/'patches/forge-queue-fetch.patch'
         path.write_bytes(path.read_bytes() + b'\n')
         with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
             pins.verify(self.root)
