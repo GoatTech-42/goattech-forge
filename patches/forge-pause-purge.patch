@@ -1,0 +1,22 @@
+diff --git a/Marlin/src/feature/pause.cpp b/Marlin/src/feature/pause.cpp
+index bb5b00e..e967749 100644
+--- a/Marlin/src/feature/pause.cpp
++++ b/Marlin/src/feature/pause.cpp
+@@ -311,7 +311,7 @@ bool load_filament(const float slow_load_length/*=0*/, const float fast_load_len
+           if (show_lcd) ui.pause_show_message(PAUSE_MESSAGE_PURGE);
+ 
+           // Extrude filament to get into hotend
+-          motion.unscaled_e_move(40, ADVANCED_PAUSE_PURGE_FEEDRATE);
++          motion.unscaled_e_move(purge_length, ADVANCED_PAUSE_PURGE_FEEDRATE);
+           
+         }
+ 
+@@ -347,7 +347,7 @@ bool load_filament(const float slow_load_length/*=0*/, const float fast_load_len
+           if (show_lcd) ui.pause_show_message(PAUSE_MESSAGE_PURGE);
+ 
+           // Extrude filament to get into hotend
+-          motion.unscaled_e_move(40, ADVANCED_PAUSE_PURGE_FEEDRATE);
++          motion.unscaled_e_move(purge_length, ADVANCED_PAUSE_PURGE_FEEDRATE);
+         }
+     }
+ 
