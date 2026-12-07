@@ -54,5 +54,39 @@ PY
     fails=$((fails+1))
   fi
 done
+cp "$OUT/original.cpp" "$OUT/tree/Marlin/src/lcd/dwin/creality/dwin.cpp"
+cp "$OUT/tree/Marlin/src/gcode/queue.cpp" "$OUT/original-queue.cpp"
+# queue.cpp end of file check: the fileHasFinished() call under card.eof() must
+# be required in both the one-line form and the 2.1.3 braced form.
+for mutant in eof_braced_no_call eof_oneline_no_call; do
+  python3 - "$OUT/original-queue.cpp" "$OUT/tree/Marlin/src/gcode/queue.cpp" "$mutant" <<'PY'
+import re
+import sys
+from pathlib import Path
+s=Path(sys.argv[1]).read_text()
+assert s.count('if (card.eof())')==1, 'unexpected end of file check count'
+block=(r'if \(card\.eof\(\)\)\s*card\.fileHasFinished\(\);[^\n]*'
+       r'|if \(card\.eof\(\)\) \{\n[\s\S]*?\n[ \t]*\}')
+assert len(re.findall(block, s))==1, 'unexpected end of file check spelling'
+replacements={
+ 'eof_braced_no_call': 'if (card.eof()) {\n          // Handle end of file reached\n'
+                       '          TERN_(CREALITY_RTS, RTS_FileHasFinished());\n        }',
+ 'eof_oneline_no_call': 'if (card.eof());         // Handle end of file reached',
+}
+s=re.sub(block, lambda m: replacements[sys.argv[3]], s, count=1)
+Path(sys.argv[2]).write_text(s)
+PY
+  rc=0
+  bash "$ROOT/tests/test-74-sdclose.sh" "$OUT/tree" >"$OUT/mutant.log" 2>&1 || rc=$?
+  if [ "$rc" = 1 ] && [ "$(grep -c '^FAIL' "$OUT/mutant.log")" = 1 ] \
+     && grep -q '^FAIL: queue.cpp EOF finish check still present (unchanged)$' "$OUT/mutant.log"; then
+    echo "PASS: $mutant caught by end of file finish check"
+  else
+    cat "$OUT/mutant.log"
+    echo "FAIL: $mutant was not caught by end of file finish check (exit $rc)"
+    fails=$((fails+1))
+  fi
+done
+cp "$OUT/original-queue.cpp" "$OUT/tree/Marlin/src/gcode/queue.cpp"
 printf 'RESULT: %s containment contract failure(s)\n' "$fails"
 [ "$fails" = 0 ]
