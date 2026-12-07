@@ -326,16 +326,16 @@ grep -qx 'rblock 1 steps=400,0,0,715 mm=5.000 nominal_speed=10.00' "$OUT/novalue
 grep -q '^unsupported line 4: ' "$OUT/novaluekeep.h" && grep -q '^unsupported line 5: ' "$OUT/novaluekeep.h"; chk $? "harness names both refused lines (4 and 5)"
 grep -q '^unsupported line 4: ' "$OUT/novaluekeep.merr" && grep -q '^unsupported line 5: ' "$OUT/novaluekeep.merr"; chk $? "model names both refused lines (4 and 5)"
 
-# 13. A final feed-rate word without a number must fail before motion/state changes.
+# 13. A final feed-rate word without a number is NOT refused: Marlin's
+#     floatval('F') > 0 is false for it, so the previous feed rate stays and the
+#     move still runs (the open F1 follow-up). Unlike a valueless axis word.
 for c in 'G1 X20 F' 'G0 X20 F' 'G1 X20 F600 F' 'G1 X20 F F600 F'; do
   n="feedmissing$(echo "$c" | tr -dc 'A-Z0-9')"
   run_pair "$n" "G90\\nM82\\nG1 X5 F600\\n$c\\nG1 X10\\n"
-  [ "$hrc" = 3 ] && grep -q '^unsupported line 4: ' "$OUT/$n.h"; chk $? "harness refuses '$c' with exit 3 and line number"
-  [ "$mrc" = 3 ] && grep -q '^unsupported line 4: ' "$OUT/$n.merr"; chk $? "model refuses '$c' with exit 3 and line number"
-  [ "$(steps_of "$OUT/$n.h")" = 800,0,0,0 ]; chk $? "harness leaves position unchanged on '$c'"
-  [ "$(steps_of "$OUT/$n.m")" = 800,0,0,0 ]; chk $? "model leaves position unchanged on '$c'"
-  grep -qx 'rblock 1 steps=400,0,0,0 mm=5.000 nominal_speed=10.00' "$OUT/$n.h"; chk $? "harness keeps prior feed after '$c'"
-  grep -qx 'rblock 1 steps=400,0,0,0 mm=5.000 nominal_speed=10.00' "$OUT/$n.m"; chk $? "model keeps prior feed after '$c'"
+  both_steps "$n" "2400,0,0,0" "'$c' runs the move"
+  for program in h m; do
+    grep -qx 'rblock 1 steps=1200,0,0,0 mm=15.000 nominal_speed=10.00' "$OUT/$n.$program" && grep -qx 'rblock 2 steps=800,0,0,0 mm=10.000 nominal_speed=10.00' "$OUT/$n.$program"; chk $? "$program keeps prior feed (10 mm/s) after '$c' and on the next move"
+  done
 done
 # A numbered final F still wins, even after a valueless or earlier valued F.
 for c in 'G1 X10 F F1200' 'G0 X10 F600 F F1200'; do
@@ -416,6 +416,18 @@ for cmd in M220 M221; do
   done
 done
 
+# A valueless or non-positive F keeps the previous feed rate. Pinned Marlin
+# gcode.cpp get_destination_from_command(): `if (parser.floatval('F') > 0)`
+# sets the feed rate, so "F", "F0" and "F-600" all leave it alone (floatval()
+# is 0 when the word has no value). The block after each must still run at
+# the F600 (10 mm/s) set before it.
+for g in 'G1 X20 F' 'G1 X20 F0' 'G1 X20 F-600' 'G1 X20 F-0.5'; do
+  n=fkeep$(printf '%s' "$g" | tr -c 'A-Za-z0-9' _)
+  run_pair "$n" "G90\nG1 X10 F600\n$g\n"
+  both_steps "$n" "1600,0,0,0" "'$g' keeps the previous feed rate"
+  grep -qx 'rblock 1 steps=800,0,0,0 mm=10.000 nominal_speed=10.00' "$OUT/$n.h"; chk $? "harness: '$g' block runs at 10 mm/s ($(grep '^rblock 1' "$OUT/$n.h"))"
+  grep -qx 'rblock 1 steps=800,0,0,0 mm=10.000 nominal_speed=10.00' "$OUT/$n.m"; chk $? "model: '$g' block runs at 10 mm/s ($(grep '^rblock 1' "$OUT/$n.m"))"
+done
 echo "NOTE: host simulation of the real planner; no hardware validation."
 [ $fails = 0 ] && echo "RESULT: all checks passed" || echo "RESULT: $fails failure(s)"
 [ $fails = 0 ]
