@@ -456,7 +456,7 @@ reviewed line by line, so an absence from this list is not a clean bill.
       affect when the wait ends; they are unchanged by patch 17 and outside this item. The port's chamber, cooler and
       probe waits still set `marlin.wait_for_heatup` directly, which 2.1.3 writes as
       `heatup_start()` / `heatup_done()`; they do the same thing. The DWIN screen code (lcd/dwin/creality) does not call these
-      waits. No suspected upstream bug was found for this item.
+      waits. Suspected upstream issues in the copied lines are listed in item 20.
     - `tests/test-heater-settle.sh` cuts `wait_for_hotend()`, `wait_for_bed()`,
       `wait_for_bed_heating()` and `preheat_for_probing()` from the tree's temperature.cpp and,
       where present, its range tracking, settle helpers and the tracking lines from
@@ -471,6 +471,41 @@ reviewed line by line, so an absence from this list is not a clean bill.
       the shipped config get a source-contract check only. Pinned base and patch 16: 16 pass, 23
       fail. Patch 17: 39 pass. Upstream 2.1.3: 36 pass, 3 skipped (its config ships with no DWIN
       screen). Host simulation only, not run on hardware.
+
+20. Suspected upstream issues in the 2.1.3 settle code that patch 17 copies (module/temperature.h,
+    temperature.cpp). CodeRabbit raised eight Minor findings on b9d63f9. Every line they point at is
+    a byte-for-byte copy of 2.1.3, so the port keeps them exactly and none of them is changed here.
+    Each one below is a suspected upstream issue, read from the source only: unverified, not run,
+    not verified on hardware, and not fixed. Reachability is judged from the shipped config
+    (`TEMP_RESIDENCY_TIME` and `TEMP_BED_RESIDENCY_TIME` 10, `LEVELING_HEAT_SOAK_TIME` off, so the
+    G29 preheat runs `wait_for_settle()` with no soak).
+    - (a) `wait_for_settle()` starts its report deadline `next_temp_ms` at 0, not `millis()`. With
+      the signed `ELAPSED()`, a wait that starts when uptime is 0x80000001 ms or more would print
+      no progress lines until the millisecond clock wraps. Only the reports; the wait still ends.
+      Reachable in principle: G29's preheat uses this wait, after about 24.9 days of uptime.
+      (2.1.3's and the port's `wait_for_hotend()` and `wait_for_bed()` start at 0 the same way.)
+    - (b) M190 can print a negative wait such as ` W:-50`. `wait_for_bed()` is a `do` loop, so a
+      bed that has been in range for 60 s prints one report before the settled test ends the wait.
+      Serial output only. Reachable on the shipped config.
+    - (c) With `TEMP_RESIDENCY_TIME` 0, `M109 R` below the current temperature returns without
+      cooling, because the loop condition is first tested before `wants_to_cool` is set. NOT
+      reachable on the shipped config (`TEMP_RESIDENCY_TIME` is 10).
+    - (d) The residency record is not cleared when the target changes and changes back before the
+      next temperature sample (`track_range()` runs only after a fresh sample). For example
+      `M104 S0` then `M109 R200` with no sample in between keeps the old 200 C credit, so M109 can
+      return without a new residency. Reachable on the shipped config, timing dependent.
+    - (e) `settle_secs()` adds residency and soak in 16 bits, so a soak near 65535 s wraps to a
+      short wait. NOT reachable on the shipped config (`LEVELING_HEAT_SOAK_TIME` off, the sum is 10).
+    - (f) `in_range_sec` ages are clamped near 32767 s, so a soak longer than that would never
+      finish. NOT reachable on the shipped config (no soak; the longest need is 10 s).
+    - (g) Elapsed residency is not kept across the `millis()` rollover (about 49.7 days). The
+      16-bit second counter jumps from 35127 to 0, so a heater that came into range just before
+      the rollover reads about 30409 s in range and passes the 10 s check at once. Reachable on
+      the shipped config only after about 49.7 days of uptime.
+    - (h) A second counter of 0 means "not in range", so a heater that comes into range in the
+      second the counter wraps (every 65536 s, about 18.2 hours of uptime) is stored as second 1,
+      reads as 65535 s in range, and passes the residency at once. Reachable on the shipped config
+      in that one-second window.
 
 ## Port-only additions (not in upstream 2.1.3)
 
