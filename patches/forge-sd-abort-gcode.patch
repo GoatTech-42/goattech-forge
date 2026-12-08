@@ -1,0 +1,15 @@
+diff --git a/Marlin/src/MarlinCore.cpp b/Marlin/src/MarlinCore.cpp
+index 05dd4b2..7d94a3c 100644
+--- a/Marlin/src/MarlinCore.cpp
++++ b/Marlin/src/MarlinCore.cpp
+@@ -402,7 +402,9 @@ void Marlin::startOrResumeJob() {
+     TERN_(POWER_LOSS_RECOVERY, recovery.purge());
+ 
+     #ifdef EVENT_GCODE_SD_ABORT
+-      queue.inject(F(EVENT_GCODE_SD_ABORT));
++      queue.enqueue_now(F(EVENT_GCODE_SD_ABORT));
++      motion.report_position();
++      TERN_(CREALITY_RTS, RTS_UpdatePosition());
+     #endif
+ 
+     TERN_(PASSWORD_AFTER_SD_PRINT_ABORT, password.lock_machine());

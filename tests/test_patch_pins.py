@@ -29,7 +29,7 @@ class PatchPins(unittest.TestCase):
         self.build.write_text(self.build.read_text().replace(old, new))
 
     def test_clean(self):
-        self.assertEqual(pins.verify(self.root), 18)
+        self.assertEqual(pins.verify(self.root), 19)
 
     def test_e_step_remainder_last(self):
         # The planner patch is pinned as patch 7 and applied after the menu patch.
@@ -231,6 +231,23 @@ class PatchPins(unittest.TestCase):
 
     def test_patch18_tamper(self):
         path = self.root/'patches/forge-ftm-shaper-gains.patch'
+        path.write_bytes(path.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
+            pins.verify(self.root)
+
+    def test_sd_abort_gcode_last(self):
+        # The SD abort G-code patch is pinned as patch 19 and applied after patch 18.
+        build = self.build.read_text()
+        self.assertIn('FORGE_PATCH19="patches/forge-sd-abort-gcode.patch"', build)
+        self.assertLess(build.index('apply "$PATCH_FILE18"'), build.index('apply "$PATCH_FILE19"'))
+
+    def test_missing_patch19_declaration(self):
+        self.edit('FORGE_PATCH19=', 'OLD_PATCH19=')
+        with self.assertRaisesRegex(ValueError, 'exactly one'):
+            pins.verify(self.root)
+
+    def test_patch19_tamper(self):
+        path = self.root/'patches/forge-sd-abort-gcode.patch'
         path.write_bytes(path.read_bytes() + b'\n')
         with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
             pins.verify(self.root)
