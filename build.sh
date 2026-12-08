@@ -76,7 +76,7 @@ FORGE_PATCH16="patches/forge-pause-temp-wait.patch"
 EXPECTED_PATCH16_SHA256="b976953ad9e35044888737f3eda3cdbadd817ef9aafd604b987f05ed48f23487"
 # Patch 17: M109/M190 settle wait counts time already in range (module/temperature.h, temperature.cpp, inc/Conditionals-5-post.h, inc/SanityCheck.h) from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH17="patches/forge-heater-settle.patch"
-EXPECTED_PATCH17_SHA256="860c1bf22d6a43e592aaf339a8f28a9fd44a9eff9de2299ce80bf7e43150a3ba"
+EXPECTED_PATCH17_SHA256="3aa4961c1a5d25d66cf41ca389384c7e23ce1c620f4ec1ab806cb7f5820fddc0"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -106,7 +106,7 @@ EXPECTED_PROBECPP_SHA256="4bc98fc381ddae8d114343cb144638f0cb09a23d8e485e01b05230
 EXPECTED_TEMPERATURECPP_SHA256="87738c1765428f31f543e391e425d723a918b85a30b8139c1e561a35af87fac3"
 EXPECTED_TEMPERATUREH_SHA256="eaf40800dde257ddea34a0d64634e42674c5ad95f2ce3f32d40feaade3d646c9"
 EXPECTED_CONDPOST_SHA256="bde851d2530ab8ccb3347e15672caec15f86d7a26cc345706a780bad5409ba61"
-EXPECTED_SANITYCHECK_SHA256="56a2e771619c7e938bbe965310f04cc6c1ba7c94ce32d4d93bbffac2585555aa"
+EXPECTED_SANITYCHECK_SHA256="81d64fdd3e0df7adddc3e16bbcc1130e337d2953f4916a26a9564bda570598c0"
 EXPECTED_SCARACPP_SHA256="d4cc35fa59d69b1d9e7522ea4a7a5e73cab2c968b83fedb709e4ba768b0ad20c"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
