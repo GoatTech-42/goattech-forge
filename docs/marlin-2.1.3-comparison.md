@@ -522,14 +522,15 @@ reviewed line by line, so an absence from this list is not a clean bill.
       goes through FT Motion, and all nine shapers are compiled in. `M493 C6` selects 2HEI for X and Y
       and `M493 Q` accepts a vibration tolerance from 0.0 to 1.0 (`goodVtol()`), so `M493 C6 Q0` from a
       host or a G-code file reaches the NaN gains. `M493 C8` and the DWIN input shaping screen select
-      MZV. The shipped defaults (X off, Y 3HEI at 42 Hz, zeta 0.1, vtol 0.05) do not use either case,
-      so a printer left on those defaults does not reach either case.
-    - Behaviour change on this printer: 2HEI with `Q0` now shapes with vtol 0.001, as in 2.1.3, instead
-      of NaN gains. M493 still reports Q0.00. MZV with damping above 0 now uses the 2.1.3 gains, with
-      no residual vibration at the design frequency (at zeta 0.1 the port left 2.5 %, at 0.25 it left
-      3.8 %). At zeta 0 MZV is unchanged. ZV, ZVD, ZVDD, ZVDDD, EI, 3HEI, and 2HEI with vtol above 0
-      are unchanged. What the steppers did with NaN gains on the printer was not traced or tested, and
-      the effect of the MZV change on print quality was not measured.
+      MZV. The shipped defaults (X off, Y 3HEI at 42 Hz, zeta 0.1, vtol 0.05) use neither case.
+    - Behaviour change on this printer: 2HEI with a vtol below 0.001 now shapes with vtol 0.001, as in
+      2.1.3. With `Q0` that replaces the NaN gains; a vtol between 0 and 0.001 (for example `Q0.0005`,
+      which M493 accepts and stores as given) also gets slightly different gains. M493 still reports
+      the stored value. MZV with damping above 0 now uses the 2.1.3 gains, with no residual vibration
+      at the design frequency (at zeta 0.1 the port left 2.5 %, at 0.25 it left 3.8 %). At zeta 0 MZV
+      is unchanged. ZV, ZVD, ZVDD, ZVDDD, EI, 3HEI, and 2HEI with vtol at or above 0.001 are
+      unchanged. What the steppers did with NaN gains on the printer was not traced or tested, and the
+      effect of the MZV change on print quality was not measured.
     - Exact copy of the 2.1.3 lines, with nothing changed for this printer. The patch also brings
       2.1.3's comment that external calibration tools mirror these formulas, and drops `FTM_SHAPER_MZV`
       from the `K2` condition, since MZV no longer uses `K2`. `set_axis_shaping_N()` already matched
