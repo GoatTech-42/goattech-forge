@@ -1,0 +1,16 @@
+diff --git a/Marlin/src/gcode/probe/G30.cpp b/Marlin/src/gcode/probe/G30.cpp
+index 0119ed1..767d76a 100644
+--- a/Marlin/src/gcode/probe/G30.cpp
++++ b/Marlin/src/gcode/probe/G30.cpp
+@@ -54,6 +54,11 @@
+  */
+ void GcodeSuite::G30() {
+ 
++  // Without VERBOSE_SINGLE_PROBE (which homes as needed) require homing first
++  #if DISABLED(VERBOSE_SINGLE_PROBE)
++    if (motion.homing_needed_error()) return;
++  #endif
++
+   xy_pos_t probepos = motion.position;
+ 
+   const bool seenX = parser.seenval('X');
