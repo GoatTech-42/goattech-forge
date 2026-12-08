@@ -8,8 +8,8 @@
 # plate generator, diagnostics menu / review screen, planner E step
 # remainder, fan kickstart resync, per-call homing current, G-code number
 # parsing, queue command fetch, extruder-only moves, post-load purge length,
-# G30 homing check, heater watch hand-off), and builds exactly one binary for
-# exactly one board.
+# G30 homing check, heater watch hand-off, pause temperature wait), and builds
+# exactly one binary for exactly one board.
 #
 # Safety gate: build only the target matching the printer's physically
 # confirmed mainboard label and MCU. A compiled binary is not a validated
@@ -71,6 +71,9 @@ EXPECTED_PATCH14_SHA256="380655cb9782851d2e76cc7f1fd0b66cacecb02c6f0c07d068459c2
 # Patch 15: heater watch hands off to thermal runaway protection (module/temperature.h, temperature.cpp) from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH15="patches/forge-thermal-watch-handoff.patch"
 EXPECTED_PATCH15_SHA256="0f6f4277e9f63e6f61d6d085dbff80d93d983fd5e42a2f456c9802ac09471995"
+# Patch 16: pause temperature wait only waits for heating (feature/pause.cpp, module/temperature.h) from Marlin 2.1.3 (applied last, same strict pin)
+FORGE_PATCH16="patches/forge-pause-temp-wait.patch"
+EXPECTED_PATCH16_SHA256="b976953ad9e35044888737f3eda3cdbadd817ef9aafd604b987f05ed48f23487"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -86,7 +89,7 @@ EXPECTED_PLANNERH_SHA256="3a173517a434c042d6b014384f65083963aa8c9c45ee2462d0027a
 EXPECTED_FANSH_SHA256="7246b61509efd43f2f35583bf133e9dc7528e86d75ac551901f41ad9448ea1e0"
 EXPECTED_MILLIS_SHA256="bcb1a6ba68526727fa895bacb4703b5a0add48bd1522c3e89f4ae9fa840b9080"
 EXPECTED_MMU3MARLIN1_SHA256="3ebd957a174eba5a932a40e80d1f08c5a29df54afd74dd69f4f975a9b1246c73"
-EXPECTED_PAUSECPP_SHA256="223d998a8d485ae5c3a13a252c3e1f8638f75fdf4a98114474acbecbae00bf89"
+EXPECTED_PAUSECPP_SHA256="8cd85042ba9060b2f3afc73306a0c1781b1e4d42c57c738371394ed227dae77e"
 EXPECTED_TMCUTILH_SHA256="e7769d6b55d6f0dc2d30c57e5c8036c93029f85e35f2924997758e921579400d"
 EXPECTED_PARSERCPP_SHA256="d2350ff07b86882bed65bad195ad384d0d8e9b4196424fb11bb5cbd852f157db"
 EXPECTED_PARSERH_SHA256="34060cc86a13266df627ddad7b610ea450fab19813bc3388a98afee5d3003239"
@@ -98,7 +101,7 @@ EXPECTED_MOTIONCPP_SHA256="5d40c97974abfa9adf56bd2105d76092d414d9eb0234bc3333406
 EXPECTED_MOTIONH_SHA256="d6929827d0f4d325c45fcb7af703d011861e869081ff4223cbc530d046a5dd40"
 EXPECTED_PROBECPP_SHA256="4bc98fc381ddae8d114343cb144638f0cb09a23d8e485e01b052302597d628de"
 EXPECTED_TEMPERATURECPP_SHA256="2ca71aeab394b93cbb145cccfcb8ae8fb1672afd68297f0ed1dda1003a05a507"
-EXPECTED_TEMPERATUREH_SHA256="44b0f87d7f34530841c164201b7d9c6773c3542dbfa16e530eb45c33df492693"
+EXPECTED_TEMPERATUREH_SHA256="3e12122130cc9a3ef7c3376bed6c96f31ed993ca02d6d2be7f8e7ea24544336f"
 EXPECTED_SCARACPP_SHA256="d4cc35fa59d69b1d9e7522ea4a7a5e73cab2c968b83fedb709e4ba768b0ad20c"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -363,6 +366,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE15" || fail "Forge patch 15 does not apply cleanly on top of the G30 homing check patch"
   git -C "$SRC" apply "$PATCH_FILE15"
   echo "Applied Forge patch $FORGE_PATCH15 (sha256 $EXPECTED_PATCH15_SHA256)"
+  PATCH_FILE16="$SCRIPT_DIR/$FORGE_PATCH16"
+  [ -f "$PATCH_FILE16" ] || fail "Forge patch 16 missing: $PATCH_FILE16"
+  ACTUAL_PATCH16_SHA256=$(sha256sum "$PATCH_FILE16" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH16_SHA256" = "$EXPECTED_PATCH16_SHA256" ] \
+    || fail "Forge patch 16 content mismatch (got $ACTUAL_PATCH16_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE16" || fail "Forge patch 16 does not apply cleanly on top of the heater watch hand-off patch"
+  git -C "$SRC" apply "$PATCH_FILE16"
+  echo "Applied Forge patch $FORGE_PATCH16 (sha256 $EXPECTED_PATCH16_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
 fi

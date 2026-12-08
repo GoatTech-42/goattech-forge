@@ -1,0 +1,42 @@
+diff --git a/Marlin/src/feature/pause.cpp b/Marlin/src/feature/pause.cpp
+index e967749..bcb828e 100644
+--- a/Marlin/src/feature/pause.cpp
++++ b/Marlin/src/feature/pause.cpp
+@@ -159,11 +159,13 @@ static bool ensure_safe_temperature(const bool wait=true, const PauseMode mode=P
+ 
+   if (wait) return thermalManager.wait_for_hotend(motion.extruder);
+ 
+-  // Allow interruption by Emergency Parser M108
+-  marlin.wait_for_heatup = TERN1(PREVENT_COLD_EXTRUSION, !thermalManager.allow_cold_extrude);
+-  while (marlin.is_heating() && ABS(thermalManager.wholeDegHotend(motion.extruder) - thermalManager.degTargetHotend(motion.extruder)) > (TEMP_WINDOW))
+-    marlin.idle();
+-  marlin.heatup_done();
++  #if DISABLED(CREALITY_RTS)
++    // Allow interruption by Emergency Parser M108
++    marlin.wait_for_heatup = TERN1(PREVENT_COLD_EXTRUSION, !thermalManager.allow_cold_extrude);
++    while (marlin.is_heating() && !thermalManager.hotendReachedTarget(motion.extruder))
++      marlin.idle();
++    marlin.heatup_done();
++  #endif
+ 
+   #if ENABLED(PREVENT_COLD_EXTRUSION)
+     // A user can cancel wait-for-heating with M108
+diff --git a/Marlin/src/module/temperature.h b/Marlin/src/module/temperature.h
+index 64767ad..4330093 100644
+--- a/Marlin/src/module/temperature.h
++++ b/Marlin/src/module/temperature.h
+@@ -1044,6 +1044,14 @@ class Temperature {
+       static bool isCoolingHotend(const uint8_t E_NAME) {
+         return temp_hotend[HOTEND_INDEX].target < temp_hotend[HOTEND_INDEX].celsius;
+       }
++      static bool hotendOnTarget(const uint8_t E_NAME) {
++        const celsius_t t = degTargetHotend(HOTEND_INDEX);
++        return !t || WITHIN(t - degHotend(HOTEND_INDEX), -(TEMP_WINDOW), (TEMP_WINDOW));
++      }
++      static bool hotendReachedTarget(const uint8_t E_NAME) {
++        const celsius_t t = degTargetHotend(HOTEND_INDEX);
++        return !t || t <= degHotend(HOTEND_INDEX) + (TEMP_WINDOW);
++      }
+ 
+       #if HAS_TEMP_HOTEND
+         static bool wait_for_hotend(const uint8_t target_extruder, const bool no_wait_for_cooling=true
