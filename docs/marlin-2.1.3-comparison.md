@@ -415,8 +415,10 @@ reviewed line by line, so an absence from this list is not a clean bill.
     `bed_settled()`, `heaters_settled()` and `wait_for_settle()` block, the tracking lines at the
     top of `manage_hotends()` and `manage_heated_bed()`, `wait_for_bed()`, `wait_for_bed_heating()`,
     `wait_for_hotend_heating()`, the `preheat_for_probing()` wait, and the `TEMP_SETTLE_BAND` /
-    `TEMP_BED_SETTLE_BAND` defaults and sanity check now match 2.1.3 byte for byte, as does
-    `wait_for_hotend()` up to its DWIN end-of-wait block.
+    `TEMP_BED_SETTLE_BAND` defaults and sanity check now match 2.1.3 byte for byte.
+    `wait_for_hotend()` matches 2.1.3 byte for byte from its start through the settle loop, up to
+    the `// If wait_for_heatup is set` comment. Its end-of-wait block after that comment is not a
+    byte-for-byte copy; it keeps the port's context, listed below.
     - 2.1.3: each heater notes when it came within `TEMP_SETTLE_BAND` (default `TEMP_HYSTERESIS`,
       3 C here) of its target, and keeps that time until the target changes or the temperature
       moves more than `TEMP_HYSTERESIS` away. M109 and M190 wait until the heater has been in range
@@ -442,10 +444,16 @@ reviewed line by line, so an absence from this list is not a clean bill.
       heaters to settle (10 to 11 s in range each, together), including a higher target already set,
       where the port only waited for a heater below the leveling temperature. Host serial output
       shows ` W:?` while the heater is out of range. Not checked on hardware.
-    - Exact copy of the 2.1.3 lines. Kept as the port has it: the end-of-wait block in
-      `wait_for_hotend()` uses the port's `HMI_flag` (2.1.3 renamed it `hmiFlag`) and, under
-      `DWIN_CREALITY_LCD`, still skips the `ui.reset_status()` that 2.1.3 also calls there. That
-      status-line difference is outside this item and is unchanged. The port's chamber, cooler and
+    - The end-of-wait block in `wait_for_hotend()` (after `// If wait_for_heatup is set`) is the
+      port's, not 2.1.3's. Same as 2.1.3: the two comment lines, the `if (marlin.is_heating())`
+      guard, `marlin.heatup_done()`, the `DWIN_CREALITY_LCD` lines that clear the heat flag and
+      store `dwin_heat_time` from `print_job_timer`, the `SOVOL_SV06_RTS` branch, the
+      `PRINTER_EVENT_LEDS` call and the `return true` / `return false`. Port-specific: the flag is
+      the port's `HMI_flag.heat_flag` (2.1.3 renamed it `hmiFlag`); the port has no
+      `CREALITY_RTS` branch; and the port calls `ui.reset_status()` only in an `#else` branch, so
+      under `DWIN_CREALITY_LCD` it skips the call that 2.1.3 makes for every screen. The closing
+      brace also lacks 2.1.3's `// Temperature::wait_for_hotend` comment. These lines do not
+      affect when the wait ends; they are unchanged by patch 17 and outside this item. The port's chamber, cooler and
       probe waits still set `marlin.wait_for_heatup` directly, which 2.1.3 writes as
       `heatup_start()` / `heatup_done()`; they do the same thing. The DWIN screen code (lcd/dwin/creality) does not call these
       waits. No suspected upstream bug was found for this item.
