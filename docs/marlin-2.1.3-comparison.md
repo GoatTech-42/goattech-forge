@@ -408,6 +408,105 @@ reviewed line by line, so an absence from this list is not a clean bill.
       pass, 6 fail. Patch 16: 22 pass. Upstream 2.1.3: 19 pass, 3 skipped (its config ships with no
       DWIN screen and `ADVANCED_PAUSE_FEATURE` off). Host simulation only, not run on hardware.
 
+19. M109 and M190 settle wait (module/temperature.h, temperature.cpp, inc/Conditionals-5-post.h,
+    inc/SanityCheck.h). Patch 17 (`patches/forge-heater-settle.patch`) ports 2.1.3's heater range
+    tracking and the waits built on it. `HeaterInfo`'s range tracking (`track_range()`,
+    `is_in_range()`, `secs_in_range()`, `settled()`), the `now_sec()`, `hotend_settled()`,
+    `bed_settled()`, `heaters_settled()` and `wait_for_settle()` block, the tracking lines at the
+    top of `manage_hotends()` and `manage_heated_bed()`, `wait_for_bed()`, `wait_for_bed_heating()`,
+    `wait_for_hotend_heating()`, the `preheat_for_probing()` wait, and the `TEMP_SETTLE_BAND` /
+    `TEMP_BED_SETTLE_BAND` defaults and sanity check now match 2.1.3 byte for byte.
+    `wait_for_hotend()` matches 2.1.3 byte for byte from its start through the settle loop, up to
+    the `// If wait_for_heatup is set` comment. Its end-of-wait block after that comment is not a
+    byte-for-byte copy; it keeps the port's context, listed below.
+    - 2.1.3: each heater notes when it came within `TEMP_SETTLE_BAND` (default `TEMP_HYSTERESIS`,
+      3 C here) of its target, and keeps that time until the target changes or the temperature
+      moves more than `TEMP_HYSTERESIS` away. M109 and M190 wait until the heater has been in range
+      for more than `TEMP_RESIDENCY_TIME` / `TEMP_BED_RESIDENCY_TIME` (10 s here), counting time it
+      has already spent there. The G29 preheat waits for both heaters the same way with one
+      `wait_for_settle()`, and the separate `wait_for_heat_soak()` is gone (the heat soak is part of
+      `wait_for_settle()`).
+    - The port started its own residency timer inside each wait, only once the heater came within
+      `TEMP_WINDOW` (1 C), and kept nothing between waits. A heater already within 1 C when the wait
+      started got a start time a third of the residency in the future, which the three-argument
+      `PENDING()` reads as elapsed, so the wait ended after one loop with no residency at all. A
+      heater that held 1 to 3 C off its target never started the timer, so the wait only ended with
+      M108.
+    - Reachable on the shipped config: every M109 and M190 (slicer start G-code) and the other
+      `wait_for_hotend()` callers (such as the pause `wait=true` path), and G29, since `PREHEAT_BEFORE_LEVELING` is on (120 C nozzle,
+      50 C bed). `LEVELING_HEAT_SOAK_TIME`, `WAIT_FOR_HOTEND` and `WAIT_FOR_BED_HEATER` are off, so
+      the heat soak and the between-probes waits do not run.
+    - Behaviour change on this printer: a normal heat-up now ends 10 to 11 s after the heater comes
+      within 3 C of its target, a few seconds sooner than before. M109 or M190 right after the
+      heater reached its target now waits out the rest of the 10 s, where the port skipped it; once
+      the heater has been in range that long there is no wait. A heater that holds 1 to 3 C off its
+      target now ends the wait after 10 to 11 s instead of waiting forever. G29 now waits for both
+      heaters to settle (10 to 11 s in range each, together), including a higher target already set,
+      where the port only waited for a heater below the leveling temperature. Host serial output
+      shows ` W:?` while the heater is out of range. Not checked on hardware.
+    - The end-of-wait block in `wait_for_hotend()` (after `// If wait_for_heatup is set`) is the
+      port's, not 2.1.3's. Same as 2.1.3: the two comment lines, the `if (marlin.is_heating())`
+      guard, `marlin.heatup_done()`, the `DWIN_CREALITY_LCD` lines that clear the heat flag and
+      store `dwin_heat_time` from `print_job_timer`, the `SOVOL_SV06_RTS` branch, the
+      `PRINTER_EVENT_LEDS` call and the `return true` / `return false`. Port-specific: the flag is
+      the port's `HMI_flag.heat_flag` (2.1.3 renamed it `hmiFlag`); the port has no
+      `CREALITY_RTS` branch; and the port calls `ui.reset_status()` only in an `#else` branch, so
+      under `DWIN_CREALITY_LCD` it skips the call that 2.1.3 makes for every screen. The closing
+      brace also lacks 2.1.3's `// Temperature::wait_for_hotend` comment. These lines do not
+      affect when the wait ends; they are unchanged by patch 17 and outside this item. The port's chamber, cooler and
+      probe waits still set `marlin.wait_for_heatup` directly, which 2.1.3 writes as
+      `heatup_start()` / `heatup_done()`; they do the same thing. The DWIN screen code (lcd/dwin/creality) does not call these
+      waits. Suspected upstream issues in the copied lines are listed in item 20.
+    - `tests/test-heater-settle.sh` cuts `wait_for_hotend()`, `wait_for_bed()`,
+      `wait_for_bed_heating()` and `preheat_for_probing()` from the tree's temperature.cpp and,
+      where present, its range tracking, settle helpers and the tracking lines from
+      `manage_hotends()` and `manage_heated_bed()`, and builds them on the host with stubs and the
+      port's shipped flags. Each `idle()` is 100 ms: the scripted heaters move, then the tree's own
+      tracking runs. Cases: heat-ups from 150 C (nozzle) and 40 C (bed) at 0.5 C/s, a heater
+      settled for 60 s or for 4 s, heaters holding 2 C low, a new target, a 6 C dip, M109 R180 while
+      cooling, M109/M190 S below the current temperature, M108, `wait_for_bed_heating()`, and the
+      G29 preheat settled, 2 C low and from cold. On the port the 2 C low cases were still waiting at
+      the 600 s cap and the 4 s case returned after one step; the heat-ups took 14 s after the band
+      (108 s from 150 C). The byte-for-byte match, the M109/M190/G29 callers, the modelled text and
+      the shipped config get a source-contract check only. Pinned base and patch 16: 16 pass, 23
+      fail. Patch 17: 39 pass. Upstream 2.1.3: 36 pass, 3 skipped (its config ships with no DWIN
+      screen). Host simulation only, not run on hardware.
+
+20. Suspected upstream issues in the 2.1.3 settle code that patch 17 copies (module/temperature.h,
+    temperature.cpp). CodeRabbit raised eight Minor findings on b9d63f9. Every line they point at is
+    a byte-for-byte copy of 2.1.3, so the port keeps them exactly and none of them is changed here.
+    Each one below is a suspected upstream issue, read from the source only: unverified, not run,
+    not verified on hardware, and not fixed. Reachability is judged from the shipped config
+    (`TEMP_RESIDENCY_TIME` and `TEMP_BED_RESIDENCY_TIME` 10, `LEVELING_HEAT_SOAK_TIME` off, so the
+    G29 preheat runs `wait_for_settle()` with no soak).
+    - (a) `wait_for_settle()` starts its report deadline `next_temp_ms` at 0, not `millis()`. With
+      the signed `ELAPSED()`, a wait that starts when uptime is 0x80000001 ms or more would print
+      no progress lines until the millisecond clock wraps. Only the reports; the wait still ends.
+      Reachable in principle: G29's preheat uses this wait, after about 24.9 days of uptime.
+      (2.1.3's and the port's `wait_for_hotend()` and `wait_for_bed()` start at 0 the same way.)
+    - (b) M190 can print a negative wait such as ` W:-50`. `wait_for_bed()` is a `do` loop, so a
+      bed that has been in range for 60 s prints one report before the settled test ends the wait.
+      Serial output only. Reachable on the shipped config.
+    - (c) With `TEMP_RESIDENCY_TIME` 0, `M109 R` below the current temperature returns without
+      cooling, because the loop condition is first tested before `wants_to_cool` is set. NOT
+      reachable on the shipped config (`TEMP_RESIDENCY_TIME` is 10).
+    - (d) The residency record is not cleared when the target changes and changes back before the
+      next temperature sample (`track_range()` runs only after a fresh sample). For example
+      `M104 S0` then `M109 R200` with no sample in between keeps the old 200 C credit, so M109 can
+      return without a new residency. Reachable on the shipped config, timing dependent.
+    - (e) `settle_secs()` adds residency and soak in 16 bits, so a soak near 65535 s wraps to a
+      short wait. NOT reachable on the shipped config (`LEVELING_HEAT_SOAK_TIME` off, the sum is 10).
+    - (f) `in_range_sec` ages are clamped near 32767 s, so a soak longer than that would never
+      finish. NOT reachable on the shipped config (no soak; the longest need is 10 s).
+    - (g) Elapsed residency is not kept across the `millis()` rollover (about 49.7 days). The
+      16-bit second counter jumps from 35127 to 0, so a heater that came into range just before
+      the rollover reads about 30409 s in range and passes the 10 s check at once. Reachable on
+      the shipped config only after about 49.7 days of uptime.
+    - (h) A second counter of 0 means "not in range", so a heater that comes into range in the
+      second the counter wraps (every 65536 s, about 18.2 hours of uptime) is stored as second 1,
+      reads as 65535 s in range, and passes the residency at once. Reachable on the shipped config
+      in that one-second window.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
