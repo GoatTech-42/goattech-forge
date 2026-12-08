@@ -370,6 +370,44 @@ reviewed line by line, so an absence from this list is not a clean bill.
       fail. Patch 15: 18 pass. Upstream 2.1.3: 15 pass, 3 skipped (its config ships with no DWIN
       screen). Host simulation only, not run on hardware.
 
+18. Temperature wait before filament moves (feature/pause.cpp, module/temperature.h). Patch 16
+    (`patches/forge-pause-temp-wait.patch`) ports 2.1.3's `ensure_safe_temperature()` wait and the
+    two helpers it comes with, `Temperature::hotendOnTarget()` and `hotendReachedTarget()`.
+    `ensure_safe_temperature()` in pause.cpp and the two helpers now match 2.1.3 byte for byte.
+    - 2.1.3 waits only while the nozzle is still heating up: `hotendReachedTarget()` is true when the
+      target is 0 or the nozzle is no more than `TEMP_WINDOW` (1 C) below it, however much hotter it
+      is. The port waited until the rounded nozzle temperature was within `TEMP_WINDOW` of the target
+      either way, so a nozzle hotter than its target held the move until it had cooled to the target
+      plus 1.5 C. A nozzle that held 1.5 C or more above its target never ended the wait without M108.
+    - Reachable on the shipped config: `ADVANCED_PAUSE_FEATURE` and `FILAMENT_LOAD_UNLOAD_GCODES` are
+      on, so the wait runs in `load_filament()` and `unload_filament()` (M600, M701, M702, and M600
+      from the filament runout script) and when `wait_for_confirmation()` reheats after a heater
+      timeout. `PREVENT_COLD_EXTRUSION` is on with `EXTRUDE_MINTEMP` 170, so a target below that is
+      still raised to 170 C first, as in both trees. The `wait=true` path in `resume_print()` goes to
+      `wait_for_hotend()` and is unchanged.
+    - Behaviour change on this printer: with the nozzle above its target (for example M104 S200
+      while the nozzle is at 240 C, then M702), filament now loads or unloads at once, as in 2.1.3,
+      instead of waiting about 40 s for the nozzle to cool. Heat-ups from below the target end at the
+      same point as before. A dry run (M111 S8) with no target no longer waits for the nozzle to reach
+      0 C.
+    - Exact copy of the 2.1.3 lines, with nothing changed for this printer. The `#if
+      DISABLED(CREALITY_RTS)` guard comes with them; `CREALITY_RTS` is off in the shipped config, so
+      the wait always runs, and the 2.1.3 `lcd_rts.h` include it pairs with was not added. The two
+      helpers sit after `isCoolingHotend()` as in 2.1.3; the port's own `isHeatingHotend()` and
+      `isCoolingHotend()` are unchanged. `hotendOnTarget()` has no caller in the port yet. The DWIN
+      screen code does not call this wait. No suspected upstream bug was found for this item.
+    - `tests/test-pause-temp-wait.sh` cuts `ensure_safe_temperature()` from the tree's pause.cpp and,
+      where present, the two helpers from its temperature.h, and builds them on the host with stubs
+      and the port's shipped flags. The thermal manager reads and the heat-up flag are modelled as
+      both trees write them. Nozzle temperatures in 100 ms steps: heat-ups from 150 C and from 25 C
+      (target raised to 170 C), a nozzle at 200, 201, 202 and 205 C for target 200, a nozzle cooling
+      from 240 C, M108, M302, a dry run with no target, and the `wait=true` hand-off. In the 202 C,
+      205 C and dry-run cases the port was still waiting at the 300 s cap, and from 240 C it waited
+      38.5 s; 2.1.3 did not wait in any of them. The byte-for-byte match, the callers, the modelled
+      text and the shipped config get a source-contract check only. Pinned base and patch 15: 16
+      pass, 6 fail. Patch 16: 22 pass. Upstream 2.1.3: 19 pass, 3 skipped (its config ships with no
+      DWIN screen and `ADVANCED_PAUSE_FEATURE` off). Host simulation only, not run on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
