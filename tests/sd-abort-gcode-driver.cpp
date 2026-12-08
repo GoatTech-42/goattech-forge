@@ -31,11 +31,13 @@ typedef const __FlashStringHelper *FSTR_P;
 static std::vector<std::string> ev;       // every stubbed call, in order
 static std::vector<std::string> ran;      // commands executed by the parser
 static long idles;
-static size_t strlcpy(char *d, const char *s, size_t n) {
+// Own copy: glibc 2.38+ declares strlcpy() in <cstring>, older libcs do not.
+static size_t forge_strlcpy(char *d, const char *s, size_t n) {
   const size_t l = strlen(s);
   if (n) { const size_t c = l < n - 1 ? l : n - 1; memcpy(d, s, c); d[c] = '\0'; }
   return l;
 }
+#define strlcpy forge_strlcpy
 #define SERIAL_ECHO_MSG(V...) ((void)0)
 
 struct Marlin {
