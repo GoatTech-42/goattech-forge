@@ -549,6 +549,55 @@ reviewed line by line, so an absence from this list is not a clean bill.
       4 skipped (its config ships with `FT_MOTION` off and no DWIN screen). Host simulation only, not
       run on hardware.
 
+22. SD abort G-code (MarlinCore.cpp). Patch 19 (`patches/forge-sd-abort-gcode.patch`) ports 2.1.3's
+    `#ifdef EVENT_GCODE_SD_ABORT` block in `abortSDPrinting()`. `abortSDPrinting()` now matches 2.1.3
+    byte for byte.
+    - 2.1.3: the abort G-code is queued with `queue.enqueue_now()`, which puts each line in the command
+      ring as its own command, and then `motion.report_position()` prints the position.
+    - The port used `queue.inject()`. An injected string is held as a single pointer, and `inject_P()`
+      replaces it (queue.h: "Aborts the current PROGMEM queue"). So a screen command injected while the
+      abort G-code was still running replaced the rest of it, and a command injected before Stop that
+      had not run yet was replaced by the abort G-code. No position was reported.
+    - Reachable on the shipped config: `EVENT_GCODE_SD_ABORT` is `"G28XY\nG1 X0 Y215\nM84"`, and
+      every SD print stop runs `abortSDPrinting()`: the DWIN Stop button on the print screen and on the
+      filament-runout screen, and M524. While the G28XY of the abort runs, the DWIN screens can inject
+      `G28` (Prepare > Home and Prepare > Move) or `M84` (Prepare > Disable steppers), and the pause
+      screens inject `G1 F1200 X0 Y0`. On the host, an inject during the G28XY dropped
+      `G1 X0 Y215`, and a `G28` inject dropped `M84` as well, so the bed was not brought forward
+      and the steppers stayed on until the idle timeout. How often a screen inject lands in that
+      window on the printer was not measured.
+    - Behaviour change on this printer: on a plain Stop the same three lines run once each, in the
+      same order. They now wait in the 16-entry command ring, which `abortSDPrinting()` has just
+      cleared, so queueing them never waits. A screen command injected while they run now runs first
+      (injected commands go ahead of the ring), and then the rest of the abort G-code still runs. A
+      command injected before Stop that has not run yet now runs before the abort G-code instead of
+      being dropped. After every SD abort the serial port now prints one position report
+      (`report_logical_position()` and `stepper.report_positions()`). It is printed after the
+      quickstop and before the abort G-code moves the head, so it gives the position where the print
+      stopped, not the parked position. Nothing changes on the DWIN screen.
+    - Exact copy of the 2.1.3 lines. The `TERN_(CREALITY_RTS, RTS_UpdatePosition());` line is copied
+      too; `CREALITY_RTS` is off on the shipped config, so it compiles to nothing. The rest of
+      `abortSDPrinting()` already matched 2.1.3. `enqueue_now_P()` and `enqueue_one_now()` match 2.1.3
+      (items 12-14, including its 500-idle `_full` bound, which cannot be reached here because the ring
+      has just been cleared). No suspected upstream bug was found for this item.
+    - Not in this patch: a pulled SD card is still never released (`manage_media()` tests `stat`
+      where 2.1.3 tests `old_real`), so the DWIN's card-removed abort in `HMI_SDCardUpdate()` does not
+      reach `abortSDPrinting()`; the DWIN pauses the print with M25 instead.
+    - `tests/test-sd-abort-gcode.sh` cuts `abortSDPrinting()` from the tree's MarlinCore.cpp,
+      `enqueue_now_P()`, `enqueue_one_now()`, `process_injected_command_P()` and
+      `process_injected_command()` from its queue.cpp, and the `inject_P()`, `inject()` and
+      `enqueue_now()` lines from its queue.h, and builds them on the host with the port's shipped
+      flags and abort G-code. It checks that each abort line runs once and in order on a plain Stop,
+      with a `G28` or `M84` inject during the abort G28XY, and with a `G1 F1200 X0 Y0` inject already
+      waiting; that the steps before the abort G-code keep their order; and that the position is
+      reported once, after the quickstop and before the first abort line runs. The ring, parser and
+      the rest of Marlin are stubs, and the driver's `advance()` copies the tree's order (injected
+      commands first). The byte-for-byte match, that order in the tree's `advance()`, the main loop
+      call, `Motion::report_position()`, `CREALITY_RTS` off, the shipped abort G-code and the DWIN
+      Stop and inject sites get a source-contract check only. Pinned base and patch 18: 19 pass,
+      8 fail. Patch 19: 27 pass. Upstream 2.1.3: 24 pass, 3 skipped (its config sets `"G28XY"` and has
+      no DWIN screen). Host simulation only, not run on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.

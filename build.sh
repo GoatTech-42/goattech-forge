@@ -9,8 +9,8 @@
 # remainder, fan kickstart resync, per-call homing current, G-code number
 # parsing, queue command fetch, extruder-only moves, post-load purge length,
 # G30 homing check, heater watch hand-off, pause temperature wait, M109/M190
-# settle wait, FT Motion shaper gains), and builds exactly one binary for
-# exactly one board.
+# settle wait, FT Motion shaper gains, SD abort G-code), and builds exactly
+# one binary for exactly one board.
 #
 # Safety gate: build only the target matching the printer's physically
 # confirmed mainboard label and MCU. A compiled binary is not a validated
@@ -81,6 +81,9 @@ EXPECTED_PATCH17_SHA256="3aa4961c1a5d25d66cf41ca389384c7e23ce1c620f4ec1ab806cb7f
 # Patch 18: FT Motion 2HEI and MZV shaper gains (module/ft_motion/shaping.cpp) from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH18="patches/forge-ftm-shaper-gains.patch"
 EXPECTED_PATCH18_SHA256="6b605ca5dcd559cc95c1de91c11b48b4b45df61bcdad2a611053747114ad28c0"
+# Patch 19: SD abort G-code queued with enqueue_now() and the position reported (MarlinCore.cpp) from Marlin 2.1.3 (applied last, same strict pin)
+FORGE_PATCH19="patches/forge-sd-abort-gcode.patch"
+EXPECTED_PATCH19_SHA256="91bf26097af9c3e88710d629ad9e725bf1c55060556d489eb915d19042c4b66c"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -95,6 +98,7 @@ EXPECTED_PLANNERCPP_SHA256="1c9b388ddf04dc8c8d56dd5e66ac6d59da976c8ec1d3ef53fc9a
 EXPECTED_PLANNERH_SHA256="3a173517a434c042d6b014384f65083963aa8c9c45ee2462d0027a6729a9fa39"
 EXPECTED_FANSH_SHA256="7246b61509efd43f2f35583bf133e9dc7528e86d75ac551901f41ad9448ea1e0"
 EXPECTED_FTMSHAPINGCPP_SHA256="d4683df3026bc19b936b2634c11eeb6848965088c6dccbc84e9c4862cfc6cd8d"
+EXPECTED_MARLINCORECPP_SHA256="dbb73e7b869460738f8003147abd8d8eae8df8e81a886e211a1e6b6f04024ec2"
 EXPECTED_MILLIS_SHA256="bcb1a6ba68526727fa895bacb4703b5a0add48bd1522c3e89f4ae9fa840b9080"
 EXPECTED_MMU3MARLIN1_SHA256="3ebd957a174eba5a932a40e80d1f08c5a29df54afd74dd69f4f975a9b1246c73"
 EXPECTED_PAUSECPP_SHA256="8cd85042ba9060b2f3afc73306a0c1781b1e4d42c57c738371394ed227dae77e"
@@ -163,6 +167,7 @@ tree_sha256() { sha256sum "$SRC/$1" | cut -d' ' -f1; }
 verify_worktree_files() {
   [ "$(tree_sha256 Marlin/Configuration.h)" = "$EXPECTED_CFG_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/Configuration_adv.h)" = "$EXPECTED_ADV_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/MarlinCore.cpp)" = "$EXPECTED_MARLINCORECPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/core/millis_t.h)" = "$EXPECTED_MILLIS_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/feature/mmu3/mmu3_marlin1.cpp)" = "$EXPECTED_MMU3MARLIN1_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/feature/pause.cpp)" = "$EXPECTED_PAUSECPP_SHA256" ] || return 1
@@ -195,6 +200,7 @@ verify_worktree_files() {
 
 EXPECTED_PORCELAIN=" M Marlin/Configuration.h
  M Marlin/Configuration_adv.h
+ M Marlin/src/MarlinCore.cpp
  M Marlin/src/core/millis_t.h
  M Marlin/src/feature/mmu3/mmu3_marlin1.cpp
  M Marlin/src/feature/pause.cpp
@@ -226,10 +232,10 @@ EXPECTED_PORCELAIN=" M Marlin/Configuration.h
 
 # Reuse a staged tree only when the pin holds AND the worktree is exactly
 # "pinned source + branding patch + pinned Forge patch", proven three ways:
-#   1. git status --porcelain is exactly the twenty-eight expected modified files plus
+#   1. git status --porcelain is exactly the twenty-nine expected modified files plus
 #      the two untracked Forge diagnostics sources
 #      (no other modified, staged or untracked entries);
-#   2. each of the thirty files matches its full-content sha256;
+#   2. each of the thirty-one files matches its full-content sha256;
 #   3. no ignored entries outside .pio/ (upstream .gitignore can hide named
 #      source/build inputs; only the PlatformIO output dir and reproducible
 #      Python __pycache__ bytecode caches are exempt).
@@ -406,6 +412,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE18" || fail "Forge patch 18 does not apply cleanly on top of the M109/M190 settle wait patch"
   git -C "$SRC" apply "$PATCH_FILE18"
   echo "Applied Forge patch $FORGE_PATCH18 (sha256 $EXPECTED_PATCH18_SHA256)"
+  PATCH_FILE19="$SCRIPT_DIR/$FORGE_PATCH19"
+  [ -f "$PATCH_FILE19" ] || fail "Forge patch 19 missing: $PATCH_FILE19"
+  ACTUAL_PATCH19_SHA256=$(sha256sum "$PATCH_FILE19" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH19_SHA256" = "$EXPECTED_PATCH19_SHA256" ] \
+    || fail "Forge patch 19 content mismatch (got $ACTUAL_PATCH19_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE19" || fail "Forge patch 19 does not apply cleanly on top of the FT Motion shaper gains patch"
+  git -C "$SRC" apply "$PATCH_FILE19"
+  echo "Applied Forge patch $FORGE_PATCH19 (sha256 $EXPECTED_PATCH19_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
 fi
