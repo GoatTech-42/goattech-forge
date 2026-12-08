@@ -300,6 +300,34 @@ reviewed line by line, so an absence from this list is not a clean bill.
       (its config ships with `ADVANCED_PAUSE_FEATURE` off). Host simulation only, not run on
       hardware.
 
+16. G30 requires homing first (gcode/probe/G30.cpp). Patch 14 (`patches/forge-g30-home-first.patch`)
+    adds 2.1.3's homing check to the start of `GcodeSuite::G30()`, so G30.cpp now matches 2.1.3
+    byte for byte.
+    - 2.1.3's G30 starts with `if (motion.homing_needed_error()) return;` when
+      `VERBOSE_SINGLE_PROBE` is off. With any of X, Y or Z not homed it prints
+      `echo:Home XYZ First` (naming the axes still needed), shows the same text on the status line,
+      and returns without moving or probing. The port's G30 had no check: it turned leveling off,
+      moved to the probe point and probed from wherever the firmware thought the head was.
+    - Reachable on the shipped config: `BLTOUCH` is on, so G30 is compiled and dispatched from
+      gcode.cpp. The screen is `DWIN_CREALITY_LCD`, so `VERBOSE_SINGLE_PROBE` (defined in G30.cpp only
+      for `DWIN_CREALITY_LCD_JYERSUI` or `EXTENSIBLE_UI`) is off and the check is compiled in.
+      `NO_MOTION_BEFORE_HOMING` and `HOME_AFTER_DEACTIVATE` are off, so nothing else stopped the move.
+      Any host or G-code file that sends G30 before G28 reaches it. The DWIN screen code has no G30
+      call, so the screen is not affected. What the BLTouch and Z do when G30 runs unhomed on the
+      printer was not tested.
+    - Exact copy of the 2.1.3 lines, with nothing changed for this printer. `homing_needed_error()`
+      and `axes_should_home()` in motion.cpp already matched 2.1.3. With `HOME_AFTER_DEACTIVATE` off,
+      an axis counts as homed once G28 has homed it, as in 2.1.3. No suspected upstream bug was found
+      for this item.
+    - `tests/test-g30-home-first.sh` cuts `G30()` from the tree's G30.cpp, and `axes_should_home()`
+      and `homing_needed_error()` from its motion.cpp, and builds them on the host with stubs and the
+      port's shipped flags. It records every probe, move, leveling change and message for no axes
+      homed, X and Y only, Z only, and all homed (current XY, `X50 Y60 E0`, out of reach and a failed
+      probe). The dispatch in gcode.cpp, the byte-for-byte match and the shipped config get a
+      source-contract check only. Pinned base and patch 13: 8 pass, 5 fail. Patch 14: 13 pass.
+      Upstream 2.1.3: 10 pass, 3 skipped (its config ships with no probe and no DWIN screen). Host
+      simulation only, not run on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
