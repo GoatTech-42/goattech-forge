@@ -507,6 +507,48 @@ reviewed line by line, so an absence from this list is not a clean bill.
       reads as 65535 s in range, and passes the residency at once. Reachable on the shipped config
       in that one-second window.
 
+21. FT Motion input shaper gains (module/ft_motion/shaping.cpp). Patch 18
+    (`patches/forge-ftm-shaper-gains.patch`) ports 2.1.3's `AxisShaping::set_axis_shaping_A()`.
+    shaping.cpp now matches 2.1.3 byte for byte.
+    - 2.1.3: the 2HEI shaper keeps its vibration tolerance at 0.001 or more inside
+      `set_axis_shaping_A()` (`sq(_MAX(vtol, 0.001f))`), and the MZV shaper damps each impulse by
+      `K^0.75`, because its impulses are 0.375 periods apart (as in Klipper's `get_mzv_shaper`).
+    - The port used `vtol` as given for 2HEI. With `vtol` 0, `X` is 0 and `Ai[0]` is 0/0, so all four
+      2HEI gains were NaN, and the centroid used for the delay indices was NaN too. For MZV the port
+      damped each impulse by `K`, the factor for impulses half a period apart, so with damping above 0
+      the gains were wrong (at zeta 0.1: 0.390, 0.402, 0.207 instead of 0.365, 0.407, 0.227) and the
+      shaper left residual vibration at its own design frequency.
+    - Reachable on the shipped config: `FT_MOTION` and `FTM_IS_DEFAULT_MOTION` are on, so every move
+      goes through FT Motion, and all nine shapers are compiled in. `M493 C6` selects 2HEI for X and Y
+      and `M493 Q` accepts a vibration tolerance from 0.0 to 1.0 (`goodVtol()`), so `M493 C6 Q0` from a
+      host or a G-code file reaches the NaN gains. `M493 C8` and the DWIN input shaping screen select
+      MZV. The shipped defaults (X off, Y 3HEI at 42 Hz, zeta 0.1, vtol 0.05) use neither case.
+    - Behaviour change on this printer: 2HEI with a vtol below 0.001 now shapes with vtol 0.001, as in
+      2.1.3. With `Q0` that replaces the NaN gains; a vtol between 0 and 0.001 (for example `Q0.0005`,
+      which M493 accepts and stores as given) also gets slightly different gains. M493 still reports
+      the stored value. MZV with damping above 0 now uses the 2.1.3 gains, with no residual vibration
+      at the design frequency (at zeta 0.1 the port left 2.5 %, at 0.25 it left 3.8 %). At zeta 0 MZV
+      is unchanged. ZV, ZVD, ZVDD, ZVDDD, EI, 3HEI, and 2HEI with vtol at or above 0.001 are
+      unchanged. What the steppers did with NaN gains on the printer was not traced or tested, and the
+      effect of the MZV change on print quality was not measured.
+    - Exact copy of the 2.1.3 lines, with nothing changed for this printer. The patch also brings
+      2.1.3's comment that external calibration tools mirror these formulas, and drops `FTM_SHAPER_MZV`
+      from the `K2` condition, since MZV no longer uses `K2`. `set_axis_shaping_N()` already matched
+      2.1.3. The DWIN screen code does not call these functions. No suspected upstream bug was found for
+      this item.
+    - `tests/test-ftm-shaper-gains.sh` cuts `set_axis_shaping_A()`, `set_axis_shaping_N()` and the
+      shaper enum from the tree's shaping.cpp and shaping.h, and builds them on the host with the port's
+      shipped flags. Every shaper at zeta 0, 0.1 and 0.25, and the EI shapers at vtol 0, 0.05 and 1:
+      gains finite, not negative, summing to 1 and equal to an independent reference (Klipper's
+      formulas, the binomial extension of ZVD for ZVDD and ZVDDD), delay indices at 42 Hz and 20 Hz,
+      and zero residual vibration at the 42 Hz design frequency for ZV to ZVDDD and MZV. On the host the
+      port's NaN centroid rounded to a delay index of 0; what `lroundf()` of NaN gives on the printer's
+      MCU was not checked. The byte-for-byte match, the `update_shaping_params()` calls, M493's shaper
+      numbers and vtol range, the modelled struct and the shipped config get a source-contract check
+      only. Pinned base and patch 17: 137 pass, 16 fail. Patch 18: 153 pass. Upstream 2.1.3: 149 pass,
+      4 skipped (its config ships with `FT_MOTION` off and no DWIN screen). Host simulation only, not
+      run on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
