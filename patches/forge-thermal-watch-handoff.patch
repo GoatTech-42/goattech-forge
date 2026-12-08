@@ -1,0 +1,59 @@
+diff --git a/Marlin/src/module/temperature.cpp b/Marlin/src/module/temperature.cpp
+index e2e780c..84fbe6d 100644
+--- a/Marlin/src/module/temperature.cpp
++++ b/Marlin/src/module/temperature.cpp
+@@ -3467,9 +3467,10 @@ void Temperature::init() {
+       // Inactive state waits for a target temperature to be set
+       case TRInactive: break;
+ 
+-      // When first heating, wait for the temperature to be reached then go to Stable state
++      // When first heating, wait until within hysteresis of the target then go to Stable state.
++      // The heating watchdog (WATCH_*) covers the heat-up until the same point.
+       case TRFirstHeating:
+-        if (current < running_temp) break;
++        if (current < running_temp - hysteresis_degc) break;
+         state = TRStable;
+ 
+       // While the temperature is stable watch for a bad temperature
+diff --git a/Marlin/src/module/temperature.h b/Marlin/src/module/temperature.h
+index 3affeac..64767ad 100644
+--- a/Marlin/src/module/temperature.h
++++ b/Marlin/src/module/temperature.h
+@@ -531,27 +531,25 @@ struct HeaterWatch {
+ 
+   inline bool check(const celsius_t curr) { return curr >= target; }
+ 
+-  inline void restart(const celsius_t curr, const celsius_t tgt) {
+-    if (tgt) {
+-      const celsius_t newtarget = curr + INCREASE;
+-      if (newtarget < tgt - HYSTERESIS - 1) {
+-        target = newtarget;
+-        next_ms = millis() + SEC_TO_MS(PERIOD);
+-        return;
+-      }
++  // Keep watching until within HYSTERESIS of the target, where thermal runaway protection takes over
++  inline void restart(const celsius_t curr, const celsius_t tgt, const millis_t now=millis()) {
++    if (tgt && curr < tgt - HYSTERESIS) {
++      target = _MIN(curr + INCREASE, tgt - HYSTERESIS);
++      next_ms = next_millis(now + SEC_TO_MS(PERIOD));
+     }
+-    next_ms = 0;
++    else
++      next_ms = 0;
+   }
+ };
+ 
+ #if WATCH_HOTENDS
+-  typedef struct HeaterWatch<WATCH_TEMP_INCREASE, TEMP_HYSTERESIS, WATCH_TEMP_PERIOD> hotend_watch_t;
++  typedef struct HeaterWatch<WATCH_TEMP_INCREASE, THERMAL_PROTECTION_HYSTERESIS, WATCH_TEMP_PERIOD> hotend_watch_t;
+ #endif
+ #if WATCH_BED
+-  typedef struct HeaterWatch<WATCH_BED_TEMP_INCREASE, TEMP_BED_HYSTERESIS, WATCH_BED_TEMP_PERIOD> bed_watch_t;
++  typedef struct HeaterWatch<WATCH_BED_TEMP_INCREASE, THERMAL_PROTECTION_BED_HYSTERESIS, WATCH_BED_TEMP_PERIOD> bed_watch_t;
+ #endif
+ #if WATCH_CHAMBER
+-  typedef struct HeaterWatch<WATCH_CHAMBER_TEMP_INCREASE, TEMP_CHAMBER_HYSTERESIS, WATCH_CHAMBER_TEMP_PERIOD> chamber_watch_t;
++  typedef struct HeaterWatch<WATCH_CHAMBER_TEMP_INCREASE, THERMAL_PROTECTION_CHAMBER_HYSTERESIS, WATCH_CHAMBER_TEMP_PERIOD> chamber_watch_t;
+ #endif
+ #if WATCH_COOLER
+   typedef struct HeaterWatch<WATCH_COOLER_TEMP_INCREASE, TEMP_COOLER_HYSTERESIS, WATCH_COOLER_TEMP_PERIOD> cooler_watch_t;

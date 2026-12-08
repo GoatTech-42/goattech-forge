@@ -328,6 +328,48 @@ reviewed line by line, so an absence from this list is not a clean bill.
       Upstream 2.1.3: 10 pass, 3 skipped (its config ships with no probe and no DWIN screen). Host
       simulation only, not run on hardware.
 
+17. Heating watchdog hands off to thermal runaway protection (module/temperature.h,
+    module/temperature.cpp). Patch 15 (`patches/forge-thermal-watch-handoff.patch`) ports 2.1.3's
+    `HeaterWatch::restart()`, the watch typedefs and the first-heating step of
+    `tr_state_machine_t::run()`. The `HeaterWatch` block in temperature.h now matches 2.1.3 byte for
+    byte, and `run()` differs from 2.1.3 only by its screen calls (`DWIN_Popup_Temperature()` in the
+    port, `dwinPopupTemperature()` and `CREALITY_RTS` in 2.1.3).
+    - Two checks guard a heater. The heating watchdog (`WATCH_TEMP_*`, `WATCH_BED_TEMP_*`) raises
+      "Heating failed" when a heater does not rise by the watch increase within the watch period.
+      Thermal runaway protection (`THERMAL_PROTECTION_*`) raises "Thermal Runaway" when a heater
+      stays more than its hysteresis below the target for the protection period.
+    - 2.1.3 keeps the watchdog running until the heater is within the thermal protection hysteresis
+      of its target, capping the watch target there, and arms runaway protection at that same point.
+      The port stopped the watchdog once the next watch target would come within `TEMP_HYSTERESIS + 1`
+      (or `TEMP_BED_HYSTERESIS + 1`) of the target, so between 4 and 6 C short for both the hotend and
+      the bed on the shipped config, and armed runaway protection
+      only when the target itself was reached. A heater that came close but never reached its target
+      had neither check, so a reading that then fell away (a heater failing, or a thermistor coming
+      loose) raised no error.
+    - Reachable on the shipped config: `THERMAL_PROTECTION_HOTENDS` and `THERMAL_PROTECTION_BED` are
+      on, with watch 40 s / 2 C and runaway 40 s / 4 C for the hotend, and watch 180 s / 2 C and
+      runaway 180 s / 2 C for the bed. `THERMAL_PROTECTION_VARIANCE_MONITOR` and
+      `ADAPTIVE_FAN_SLOWING` are off. Every M104, M109, M140, M190 and screen preheat goes through
+      both checks.
+    - Behaviour change on this printer: a hotend that settles 5 C short of its target (outside the
+      4 C band) now raises "Heating failed", as in 2.1.3, where the port raised nothing. A bed that
+      settles more than 2 C short does the same. Whether the printer's heaters settle that far short
+      was not measured.
+    - Exact copy of the 2.1.3 lines, with nothing changed for this printer. `next_millis()` and
+      `_MIN()` were already in the port. The DWIN screen code does not call the watch or the state
+      machine. No suspected upstream bug was found for this item.
+    - `tests/test-thermal-handoff.sh` cuts the `HeaterWatch` block from the tree's temperature.h and
+      `tr_state_machine_t::run()` from its temperature.cpp, and builds them on the host with stubs
+      and the port's shipped values. The `manage_heater()` steps around them are modelled in the same
+      order as both trees. Temperature profiles in 100 ms steps: hotend and bed heat-ups that hold at
+      the target, a hotend stall at 120 C, a hotend that holds at 197 C (target 200) and a bed at
+      58.5 C (target 60), the same two then falling away, and a hotend that stops at 195 C. In the
+      falling cases 2.1.3 raises thermal runaway about 40 s (hotend) and 180 s (bed) after leaving
+      the band, and the port raised nothing. The byte-for-byte match, the `manage_heater()` calls and
+      the shipped config get a source-contract check only. Pinned base and patch 14: 11 pass, 7
+      fail. Patch 15: 18 pass. Upstream 2.1.3: 15 pass, 3 skipped (its config ships with no DWIN
+      screen). Host simulation only, not run on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
