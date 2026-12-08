@@ -550,8 +550,10 @@ reviewed line by line, so an absence from this list is not a clean bill.
       run on hardware.
 
 22. SD abort G-code (MarlinCore.cpp). Patch 19 (`patches/forge-sd-abort-gcode.patch`) ports 2.1.3's
-    `#ifdef EVENT_GCODE_SD_ABORT` block in `abortSDPrinting()`. `abortSDPrinting()` now matches 2.1.3
-    byte for byte.
+    `#ifdef EVENT_GCODE_SD_ABORT` block in `abortSDPrinting()`, and that block now matches 2.1.3 byte
+    for byte. The rest of the function was already the same: the whole of `abortSDPrinting()` (25
+    lines, from its opening line to its closing brace) was diffed against 2.1.3 after the patch and
+    is identical.
     - 2.1.3: the abort G-code is queued with `queue.enqueue_now()`, which puts each line in the command
       ring as its own command, and then `motion.report_position()` prints the position.
     - The port used `queue.inject()`. An injected string is held as a single pointer, and `inject_P()`
@@ -592,7 +594,7 @@ reviewed line by line, so an absence from this list is not a clean bill.
       waiting; that the steps before the abort G-code keep their order; and that the position is
       reported once, after the quickstop and before the first abort line runs. The ring, parser and
       the rest of Marlin are stubs, and the driver's `advance()` copies the tree's order (injected
-      commands first). The byte-for-byte match, that order in the tree's `advance()`, the main loop
+      commands first). The byte-for-byte match of the whole function (by sha256), that order in the tree's `advance()`, the main loop
       call, `Motion::report_position()`, `CREALITY_RTS` off, the shipped abort G-code and the DWIN
       Stop and inject sites get a source-contract check only. Pinned base and patch 18: 19 pass,
       8 fail. Patch 19: 27 pass. Upstream 2.1.3: 24 pass, 3 skipped (its config sets `"G28XY"` and has
