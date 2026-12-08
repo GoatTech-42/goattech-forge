@@ -8,7 +8,8 @@
 # plate generator, diagnostics menu / review screen, planner E step
 # remainder, fan kickstart resync, per-call homing current, G-code number
 # parsing, queue command fetch, extruder-only moves, post-load purge length,
-# G30 homing check), and builds exactly one binary for exactly one board.
+# G30 homing check, heater watch hand-off), and builds exactly one binary for
+# exactly one board.
 #
 # Safety gate: build only the target matching the printer's physically
 # confirmed mainboard label and MCU. A compiled binary is not a validated
@@ -67,6 +68,9 @@ EXPECTED_PATCH13_SHA256="ce55ad053ab6d0c832b135b43a5283ebdf510a30c29fae4a9d61b73
 # Patch 14: G30 requires homing first (gcode/probe/G30.cpp) from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH14="patches/forge-g30-home-first.patch"
 EXPECTED_PATCH14_SHA256="380655cb9782851d2e76cc7f1fd0b66cacecb02c6f0c07d068459c2c62a2c650"
+# Patch 15: heater watch hands off to thermal runaway protection (module/temperature.h, temperature.cpp) from Marlin 2.1.3 (applied last, same strict pin)
+FORGE_PATCH15="patches/forge-thermal-watch-handoff.patch"
+EXPECTED_PATCH15_SHA256="0f6f4277e9f63e6f61d6d085dbff80d93d983fd5e42a2f456c9802ac09471995"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -93,6 +97,8 @@ EXPECTED_DELTACPP_SHA256="112e88c6ca15bdd13f8fcb17ce677503c687bd589ebf34aeb3b402
 EXPECTED_MOTIONCPP_SHA256="5d40c97974abfa9adf56bd2105d76092d414d9eb0234bc33334061de1591cc58"
 EXPECTED_MOTIONH_SHA256="d6929827d0f4d325c45fcb7af703d011861e869081ff4223cbc530d046a5dd40"
 EXPECTED_PROBECPP_SHA256="4bc98fc381ddae8d114343cb144638f0cb09a23d8e485e01b052302597d628de"
+EXPECTED_TEMPERATURECPP_SHA256="2ca71aeab394b93cbb145cccfcb8ae8fb1672afd68297f0ed1dda1003a05a507"
+EXPECTED_TEMPERATUREH_SHA256="44b0f87d7f34530841c164201b7d9c6773c3542dbfa16e530eb45c33df492693"
 EXPECTED_SCARACPP_SHA256="d4cc35fa59d69b1d9e7522ea4a7a5e73cab2c968b83fedb709e4ba768b0ad20c"
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -164,6 +170,8 @@ verify_worktree_files() {
   [ "$(tree_sha256 Marlin/src/module/planner.h)" = "$EXPECTED_PLANNERH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/module/probe.cpp)" = "$EXPECTED_PROBECPP_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/module/scara.cpp)" = "$EXPECTED_SCARACPP_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/temperature.cpp)" = "$EXPECTED_TEMPERATURECPP_SHA256" ] || return 1
+  [ "$(tree_sha256 Marlin/src/module/temperature.h)" = "$EXPECTED_TEMPERATUREH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/sd/cardreader.cpp)" = "$EXPECTED_CARDREADER_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/e3v3se/forge_diag.h)" = "$EXPECTED_FORGEDIAGH_SHA256" ] || return 1
   [ "$(tree_sha256 Marlin/src/e3v3se/forge_diag.cpp)" = "$EXPECTED_FORGEDIAGCPP_SHA256" ] || return 1
@@ -191,16 +199,18 @@ EXPECTED_PORCELAIN=" M Marlin/Configuration.h
  M Marlin/src/module/planner.h
  M Marlin/src/module/probe.cpp
  M Marlin/src/module/scara.cpp
+ M Marlin/src/module/temperature.cpp
+ M Marlin/src/module/temperature.h
  M Marlin/src/sd/cardreader.cpp
 ?? Marlin/src/e3v3se/forge_diag.cpp
 ?? Marlin/src/e3v3se/forge_diag.h"
 
 # Reuse a staged tree only when the pin holds AND the worktree is exactly
 # "pinned source + branding patch + pinned Forge patch", proven three ways:
-#   1. git status --porcelain is exactly the twenty-three expected modified files plus
+#   1. git status --porcelain is exactly the twenty-five expected modified files plus
 #      the two untracked Forge diagnostics sources
 #      (no other modified, staged or untracked entries);
-#   2. each of the twenty-five files matches its full-content sha256;
+#   2. each of the twenty-seven files matches its full-content sha256;
 #   3. no ignored entries outside .pio/ (upstream .gitignore can hide named
 #      source/build inputs; only the PlatformIO output dir and reproducible
 #      Python __pycache__ bytecode caches are exempt).
@@ -345,6 +355,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE14" || fail "Forge patch 14 does not apply cleanly on top of the post-load purge patch"
   git -C "$SRC" apply "$PATCH_FILE14"
   echo "Applied Forge patch $FORGE_PATCH14 (sha256 $EXPECTED_PATCH14_SHA256)"
+  PATCH_FILE15="$SCRIPT_DIR/$FORGE_PATCH15"
+  [ -f "$PATCH_FILE15" ] || fail "Forge patch 15 missing: $PATCH_FILE15"
+  ACTUAL_PATCH15_SHA256=$(sha256sum "$PATCH_FILE15" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH15_SHA256" = "$EXPECTED_PATCH15_SHA256" ] \
+    || fail "Forge patch 15 content mismatch (got $ACTUAL_PATCH15_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE15" || fail "Forge patch 15 does not apply cleanly on top of the G30 homing check patch"
+  git -C "$SRC" apply "$PATCH_FILE15"
+  echo "Applied Forge patch $FORGE_PATCH15 (sha256 $EXPECTED_PATCH15_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
 fi
