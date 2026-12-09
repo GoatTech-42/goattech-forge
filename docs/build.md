@@ -32,6 +32,18 @@ exact upstream lines before patching and fails closed if upstream changes.
     bash build.sh c13   # CR4NS200320C13, GD32F303RET6 (env STM32F103RET6_creality)
     bash build.sh c14   # CR4NS200320C14, STM32F401RET6 (env STM32F401RE_creality)
 
+    bash build.sh c13 --stage-only   # stage and verify the tree only; no PlatformIO, no firmware
+
+`--stage-only` runs every staging check a build runs (upstream pin, branding,
+each Forge patch pin, the content hash of every patched file, and the exact
+list of changed files) and stops before PlatformIO. A freshly staged tree and
+a reused one pass the same checks. CI runs it for both boards on pushes to
+`main` and on every pull request, and `scripts/verify-patch-pins.py` also fails when a patch
+is declared past the pinned count, a patch file is not pinned, a
+`tests/test-*.sh` script is not run in CI, the CI action or runner image is
+not pinned, or the workflow uses `if:`, `continue-on-error:`, or a matrix
+`include:`/`exclude:` that could skip a step or drop a board job.
+
 Output: `dist/GoatTech-Ender3V3SE-<board>-v<version>.bin`, with a sha256
 printed at the end of the build. Both targets compile green at the pinned
 commits. Compilation is not hardware validation: neither target has run on a

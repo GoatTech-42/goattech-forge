@@ -2,6 +2,7 @@
 """Exercise pin validation only on temporary copies, never the source tree."""
 import importlib.util
 import pathlib
+import re
 import shutil
 import tempfile
 import unittest
@@ -21,6 +22,7 @@ class PatchPins(unittest.TestCase):
         shutil.copytree(ROOT/'patches', self.root/'patches')
         (self.root/'.github/workflows').mkdir(parents=True)
         shutil.copy(ROOT/'.github/workflows/patch-chain-tests.yml', self.root/'.github/workflows/patch-chain-tests.yml')
+        shutil.copytree(ROOT/'tests', self.root/'tests', ignore=shutil.ignore_patterns('__pycache__'))
         self.workflow = self.root/'.github/workflows/patch-chain-tests.yml'
         self.build = self.root/'build.sh'
         self.patch = self.root/'patches/forge-diag-menu.patch'
@@ -315,6 +317,95 @@ class PatchPins(unittest.TestCase):
             with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
                 pins.verify(self.root)
             path.write_bytes(original)
+
+    def test_declaration_past_count(self):
+        self.build.write_text(self.build.read_text()+'\nFORGE_PATCH22="patches/forge-diag-menu.patch"\n')
+        with self.assertRaisesRegex(ValueError, 'FORGE_PATCH22: declared past'):
+            pins.verify(self.root)
+        self.build.write_text(self.build.read_text().replace('FORGE_PATCH22=', 'EXPECTED_PATCH22_SHA256='))
+        with self.assertRaisesRegex(ValueError, 'EXPECTED_PATCH22_SHA256: declared past'):
+            pins.verify(self.root)
+
+    def test_unpinned_patch_file(self):
+        (self.root/'patches/forge-extra.patch').write_bytes(self.patch.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'forge-extra.patch: patch file not pinned'):
+            pins.verify(self.root)
+
+    def edit_workflow(self, old, new):
+        text = self.workflow.read_text()
+        self.assertIn(old, text)
+        self.workflow.write_text(text.replace(old, new, 1))
+
+    def test_ci_gates_clean(self):
+        pins.verify_ci_gates(self.root)
+
+    def test_ci_stage_step_missing(self):
+        self.edit_workflow(pins.STAGE_STEP, 'true')
+        with self.assertRaisesRegex(ValueError, 'stage-only'):
+            pins.verify_ci_gates(self.root)
+
+    def test_ci_one_board(self):
+        self.edit_workflow('board: [c13, c14]', 'board: [c13]')
+        with self.assertRaisesRegex(ValueError, 'c13 and c14'):
+            pins.verify_ci_gates(self.root)
+
+    def test_ci_skips_a_test(self):
+        for name in ('test-eeprom-init.sh', 'test-menu-source.sh', 'test-harness-real-planner.sh', 'test-build-gates.sh'):
+            with self.subTest(test=name):
+                original = self.workflow.read_text()
+                self.workflow.write_text(original.replace('bash tests/'+name, 'echo tests/'+name))
+                with self.assertRaisesRegex(ValueError, 'CI does not run tests/'+name):
+                    pins.verify_ci_gates(self.root)
+                self.workflow.write_text(original)
+
+    def test_ci_commented_test(self):
+        for name, prefix in (('test-eeprom-init.sh', '# '), ('test-harness-real-planner.sh', '# run: ')):
+            with self.subTest(test=name):
+                original = self.workflow.read_text()
+                changed = re.sub(r'^( +)(run: )?bash tests/' + re.escape(name), lambda m: m.group(1) + prefix + 'bash tests/' + name, original, count=1, flags=re.M)
+                self.assertNotEqual(changed, original)
+                self.workflow.write_text(changed)
+                with self.assertRaisesRegex(ValueError, 'CI does not run tests/'+name):
+                    pins.verify_ci_gates(self.root)
+                self.workflow.write_text(original)
+
+    def test_ci_skipped_or_dropped_job(self):
+        stage = '        run: |\n          set -euo pipefail\n          ' + pins.STAGE_STEP
+        cases = (
+            (stage, '        if: false\n' + stage, 'if'),
+            (stage, '        continue-on-error: true\n' + stage, 'continue-on-error'),
+            ('board: [c13, c14]', 'board: [c13, c14]\n        exclude:\n          - board: c13', 'exclude'),
+            ('board: [c13, c14]', 'board: [c13, c14]\n        include:\n          - board: c15', 'include'),
+            ('    runs-on: ubuntu-24.04', "    if: github.event_name == 'push'\n    runs-on: ubuntu-24.04", 'if'),
+        )
+        for old, new, key in cases:
+            with self.subTest(key=key, new=new):
+                original = self.workflow.read_text()
+                self.assertIn(old, original)
+                self.workflow.write_text(original.replace(old, new, 1))
+                with self.assertRaisesRegex(ValueError, 'CI must not use '+key):
+                    pins.verify_ci_gates(self.root)
+                self.workflow.write_text(original)
+
+    def test_ci_no_tests_found(self):
+        for path in (self.root/'tests').glob('test-*.sh'):
+            path.unlink()
+        with self.assertRaisesRegex(ValueError, 'no tests'):
+            pins.verify_ci_gates(self.root)
+
+    def test_ci_unpinned_action(self):
+        for ref in ('v4', 'main', '11d5960'):
+            with self.subTest(ref=ref):
+                original = self.workflow.read_text()
+                self.workflow.write_text(re.sub(r'actions/checkout@[0-9a-f]{40}', 'actions/checkout@'+ref, original))
+                with self.assertRaisesRegex(ValueError, 'not pinned to a commit'):
+                    pins.verify_ci_gates(self.root)
+                self.workflow.write_text(original)
+
+    def test_ci_floating_runner(self):
+        self.edit_workflow('runs-on: ubuntu-24.04', 'runs-on: ubuntu-latest')
+        with self.assertRaisesRegex(ValueError, 'runner image not pinned'):
+            pins.verify_ci_gates(self.root)
 
     def test_missing_patch(self):
         self.patch.unlink()

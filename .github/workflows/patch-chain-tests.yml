@@ -11,13 +11,13 @@ permissions:
 jobs:
   source-tests:
     name: source-tests (${{ matrix.board }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         board: [c13, c14]   # pins C13_COMMIT / C14_COMMIT in build.sh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Clone pinned upstream and apply the Forge patch chain
         run: |
           set -euo pipefail
@@ -33,6 +33,10 @@ jobs:
             git -C "$RUNNER_TEMP/marlin" apply --check "$GITHUB_WORKSPACE/patches/$p.patch"
             git -C "$RUNNER_TEMP/marlin" apply "$GITHUB_WORKSPACE/patches/$p.patch"
           done
+      - name: Stage the build.sh tree and check its content pins and file list (no firmware build)
+        run: |
+          set -euo pipefail
+          bash build.sh "${{ matrix.board }}" --stage-only
       - name: Source-level tests (no binary needed)
         run: |
           set -euo pipefail
@@ -66,6 +70,9 @@ jobs:
           bash tests/test-eeprom-init.sh "$T"
           bash tests/test-fan-tail-trace.sh "$T"
           bash tests/test-menu-source-contract.sh "$T"
+          bash tests/test-menu-source.sh "$T" --source-only
+          bash tests/test-diag-menu-source.sh "$T" --source-only
+          bash tests/test-build-gates.sh "$T"
       - name: Real planner and temperature host harness (F1a, host simulation only)
         run: bash tests/test-harness-real-planner.sh "$RUNNER_TEMP/marlin"
       - name: G-code replay through the real planner (F1b, host simulation only)

@@ -129,7 +129,14 @@ EXPECTED_SCARACPP_SHA256="d4cc35fa59d69b1d9e7522ea4a7a5e73cab2c968b83fedb709e4ba
 
 fail() { echo "ERROR: $*" >&2; exit 1; }
 
-[ $# -eq 1 ] || fail "Usage: $0 c13|c14"
+# --stage-only stages and verifies the tree exactly as a build would, then
+# stops before PlatformIO (CI runs it on both boards; no firmware is built).
+STAGE_ONLY=0
+if [ $# -eq 2 ] && [ "$2" = "--stage-only" ]; then
+  STAGE_ONLY=1
+elif [ $# -ne 1 ]; then
+  fail "Usage: $0 c13|c14 [--stage-only]"
+fi
 case "$1" in
   c13)
     BOARD=c13; BRANCH="$C13_BRANCH"; COMMIT="$C13_COMMIT"; ENV_NAME="$C13_ENV"
@@ -145,8 +152,10 @@ case "$1" in
 esac
 
 command -v git >/dev/null || fail "git not found"
-command -v pio >/dev/null || command -v platformio >/dev/null || fail "PlatformIO not found (pip install platformio)"
-PIO=$(command -v pio || command -v platformio)
+if [ "$STAGE_ONLY" -eq 0 ]; then
+  command -v pio >/dev/null || command -v platformio >/dev/null || fail "PlatformIO not found (pip install platformio)"
+  PIO=$(command -v pio || command -v platformio)
+fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PATCH_FILE="$SCRIPT_DIR/$FORGE_PATCH"
 
@@ -244,7 +253,8 @@ EXPECTED_PORCELAIN=" M Marlin/Configuration.h
 ?? Marlin/src/e3v3se/forge_diag.h"
 
 # Reuse a staged tree only when the pin holds AND the worktree is exactly
-# "pinned source + branding patch + pinned Forge patch", proven three ways:
+# "pinned source + branding patch + pinned Forge patch", proven three ways
+# (a freshly staged tree must pass the same three checks before it builds):
 #   1. git status --porcelain is exactly the thirty-one expected modified files plus
 #      the two untracked Forge diagnostics sources
 #      (no other modified, staged or untracked entries);
@@ -451,6 +461,15 @@ if [ "$READY" -eq 0 ]; then
   echo "Applied Forge patch $FORGE_PATCH21 (sha256 $EXPECTED_PATCH21_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
+  [ "$(git -C "$SRC" status --porcelain)" = "$EXPECTED_PORCELAIN" ] \
+    || fail "post-patch worktree file list mismatch; refusing to build an unverified tree"
+  IGNORED_NONPIO=$(git -C "$SRC" status --porcelain --ignored | grep '^!!' | grep -v '^!! \.pio/' | grep -v '__pycache__/$' || true)
+  [ -z "$IGNORED_NONPIO" ] || fail "post-patch worktree has ignored files outside .pio/; refusing to build an unverified tree"
+fi
+
+if [ "$STAGE_ONLY" -eq 1 ]; then
+  echo "Stage only: $BOARD tree at $COMMIT verified (pinned source + branding + pinned Forge patch chain); no firmware built"
+  exit 0
 fi
 
 echo "Building env $ENV_NAME (this downloads the toolchain on first run)"
