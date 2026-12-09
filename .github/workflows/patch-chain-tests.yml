@@ -29,7 +29,7 @@ jobs:
           echo "Board ${{ matrix.board }}: upstream pin $COMMIT"
           git clone --quiet https://github.com/navaismo/Marlin_bugfix_2.1_E3V3SE.git "$RUNNER_TEMP/marlin"
           git -C "$RUNNER_TEMP/marlin" checkout --quiet "$COMMIT"
-          for p in forge-dwin-input-shaping-menu forge-74-sdclose-guard forge-diag-startguard forge-config-restore forge-diag-generator forge-diag-menu forge-e-step-remainder forge-fan-kickstart-resync forge-homing-current-per-call forge-parser-numbers forge-queue-fetch forge-unscaled-e-move forge-pause-purge forge-g30-home-first forge-thermal-watch-handoff forge-pause-temp-wait forge-heater-settle forge-ftm-shaper-gains forge-sd-abort-gcode forge-shared-enable-trust; do
+          for p in forge-dwin-input-shaping-menu forge-74-sdclose-guard forge-diag-startguard forge-config-restore forge-diag-generator forge-diag-menu forge-e-step-remainder forge-fan-kickstart-resync forge-homing-current-per-call forge-parser-numbers forge-queue-fetch forge-unscaled-e-move forge-pause-purge forge-g30-home-first forge-thermal-watch-handoff forge-pause-temp-wait forge-heater-settle forge-ftm-shaper-gains forge-sd-abort-gcode forge-shared-enable-trust forge-eeprom-init; do
             git -C "$RUNNER_TEMP/marlin" apply --check "$GITHUB_WORKSPACE/patches/$p.patch"
             git -C "$RUNNER_TEMP/marlin" apply "$GITHUB_WORKSPACE/patches/$p.patch"
           done
@@ -63,6 +63,7 @@ jobs:
           bash tests/test-ftm-shaper-gains.sh "$T"
           bash tests/test-sd-abort-gcode.sh "$T"
           bash tests/test-shared-enable-trust.sh "$T"
+          bash tests/test-eeprom-init.sh "$T"
           bash tests/test-fan-tail-trace.sh "$T"
           bash tests/test-menu-source-contract.sh "$T"
       - name: Real planner and temperature host harness (F1a, host simulation only)
