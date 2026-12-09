@@ -634,8 +634,9 @@ reviewed line by line, so an absence from this list is not a clean bill.
     `disable_axis()` (helpers and doc comment included), and `enable_extruder()` with
     `disable_extruder()`, were diffed against 2.1.3 and are identical. The rest of stepper.cpp is
     not claimed to match.
-    - The shipped board (`pins_CREALITY_V3_GD303.h`) drives the X, Y, Z and E0 enable lines from one
-      pin, PC3. `can_axis_disable()` only lets that pin go off once every axis on it is marked
+    - Both shipped boards drive the X, Y, Z and E0 enable lines from one pin, PC3: C13
+      (`pins_CREALITY_V3_GD303.h`) and C14 (`pins_CREALITY_F401_C14.h`, and `pins_CREALITY_F401.h`
+      when `E3V3SE_C14` is off). `can_axis_disable()` only lets that pin go off once every axis on it is marked
       disabled, so the last axis disabled powers off all four motors.
     - 2.1.3: when the pin goes off, `_disable_overlapping_axes()` also runs `DISABLE_AXIS_<N>()` for
       every other axis on that pin, and `DISABLE_AXIS_<N>()` marks the axis untrusted
@@ -673,7 +674,8 @@ reviewed line by line, so an absence from this list is not a clean bill.
       the motion trust bits and serial are stubs. The byte-for-byte match (by sha256), the M18/M84
       and `finish_and_disable()` paths, the shipped pins and flags, the probe low point and the DWIN
       trust and Disable steppers sites get a source-contract check only. Pinned base and patch 19:
-      39 pass, 21 fail. Patch 20: 60 pass. Upstream 2.1.3: 56 pass, 4 skipped (its config is not the
+      39 pass, 21 fail. Patch 20: 60 pass. The same counts on the C14 tree staged by build.sh, before
+      and after patch 20. Upstream 2.1.3: 56 pass, 4 skipped (its config is not the
       port's: no DWIN screen and no CREALITY_V3_GD303 pins file). Host simulation only, not run on
       hardware.
 

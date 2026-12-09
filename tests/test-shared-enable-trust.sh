@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared stepper ENA pin and axis trust in module/stepper.cpp (Marlin 2.1.3 parity,
 # comparison item 24). The shipped board (pins_CREALITY_V3_GD303.h) drives X, Y, Z and
-# E0 ENABLE from one pin, PC3, so the last axis to be disabled powers off all four.
+# E0 ENABLE from one pin, PC3 (C14: pins_CREALITY_F401_C14.h and pins_CREALITY_F401.h
+# too), so the last axis to be disabled powers off all four.
 # - 2.1.3 disable_axis() and disable_extruder() then also run DISABLE_AXIS_<N>() for
 #   every axis on that pin (_disable_overlapping_axes()), which marks it untrusted.
 #   The port ran DISABLE_AXIS_<N>() only for the axis being disabled, so after M84
@@ -134,16 +135,28 @@ off = ('SOFTWARE_DRIVER_ENABLE', 'Z_IDLE_HEIGHT', 'Z_CAN_FALL_DOWN', 'BD_SENSOR'
 check(not any(on(n, cfg) or on(n, cadv) for n in off), 'driver flags are off in this tree: ' + ', '.join(off))
 pr = (mar/'src/module/probe.cpp').read_text()
 check(re.search(r'z_probe_low_point = zoffs \+ z_min_point -\s?float\(\(!motion\.axis_is_trusted\(Z_AXIS\)\) \* 10\);', pr) is not None, 'the probe allows 10 mm more travel when Z is untrusted (probe.cpp)')
-cn = ('shipped config: CREALITY_V3_GD303, one extruder, HOME_AFTER_DEACTIVATE, HOME_BEFORE_FILAMENT_CHANGE and EP_BABYSTEPPING off (G28 O, M600 and M293/M294 do not read trust)',
-      'shipped pins: X, Y, Z and E0 ENABLE all on PC3 (driver value)',
+cn = ('shipped config: CREALITY_V3_GD303 (C13) or CREALITY_F401RE (C14), one extruder, HOME_AFTER_DEACTIVATE, HOME_BEFORE_FILAMENT_CHANGE and EP_BABYSTEPPING off (G28 O, M600 and M293/M294 do not read trust)',
+      "shipped pins: X, Y, Z and E0 ENABLE all on PC3 in every pins file the board's pins.h entry can include (driver value)",
       'DWIN axis value blinks empty for an untrusted axis, and Disable Steppers injects M84',
       'shipped SD abort G-code ends with M84')
 if on('DWIN_CREALITY_LCD', cfg):
-    check(re.search(r'^\s*#define MOTHERBOARD BOARD_CREALITY_V3_GD303\b', cfg, re.M) is not None
+    mb = re.search(r'^\s*#define MOTHERBOARD BOARD_(CREALITY_V3_GD303|CREALITY_F401RE)\b', cfg, re.M)
+    check(mb is not None
           and re.search(r'^#define EXTRUDERS 1\b', cfg, re.M) is not None
           and not any(on(n, cfg) or on(n, cadv) for n in ('HOME_AFTER_DEACTIVATE', 'HOME_BEFORE_FILAMENT_CHANGE', 'EP_BABYSTEPPING')), cn[0])
-    pins = (mar/'src/pins/stm32f1/pins_CREALITY_V3_GD303.h').read_text()
-    check(all(re.search(r'^#define ' + p + r'_ENABLE_PIN\s+PC3\b', pins, re.M) for p in ('X', 'Y', 'Z', 'E0')), cn[1])
+    # Follow the board's pins.h include, and each file a wrapper there can include (C14: E3V3SE_C14 or not)
+    pfiles = []
+    ph = (mar/'src/pins/pins.h').read_text()
+    inc = mb and re.search(r'^#elif MB\(' + mb.group(1) + r'\)\s*\n\s*#include "([^"]+)"', ph, re.M)
+    if inc:
+        first = (mar/'src/pins'/inc.group(1)).resolve()
+        if first.is_file():
+            subs = re.findall(r'^\s*#include "([^"]+)"', first.read_text(), re.M)
+            pfiles = [first] if 'ENABLE_PIN' in first.read_text() else [(first.parent/s).resolve() for s in subs if 'pins_' in s]
+    def ena_pc3(f):
+        s = f.read_text() if f.is_file() else ''
+        return all(re.search(r'^#define ' + p + r'_ENABLE_PIN\s+PC3\b', s, re.M) for p in ('X', 'Y', 'Z', 'E0'))
+    check(bool(pfiles) and all(ena_pc3(f) for f in pfiles), cn[1], ', '.join(f.name for f in pfiles) or 'no pins file found')
     dw = (mar/'src/lcd/dwin/creality/dwin.cpp').read_text()
     check('draw_empty = NONE(HOME_AFTER_DEACTIVATE, DISABLE_REDUCED_ACCURACY_WARNING) && !draw_qmark && !motion.axis_is_trusted(axis);' in dw
           and 'case PREPARE_CASE_DISA: // Disable steppers\n      queue.inject_P(PSTR("M84"));' in dw, cn[2])
