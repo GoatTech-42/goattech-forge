@@ -679,6 +679,68 @@ reviewed line by line, so an absence from this list is not a clean bill.
       port's: no DWIN screen and no CREALITY_V3_GD303 pins file). Host simulation only, not run on
       hardware.
 
+25. EEPROM init fallback (module/settings.cpp `MarlinSettings::load()`). Patch 21
+    (`patches/forge-eeprom-init.patch`) ports 2.1.3's fallback lines in `load()`. After the patch,
+    the tree's whole `load()` (24 lines) was diffed against 2.1.3 and is identical. `init_eeprom()`
+    in settings.h already matched 2.1.3 and is not changed. The rest of settings.cpp is not claimed
+    to match.
+    - When the stored settings are not valid (`validate()` fails: version or CRC mismatch, such as
+      the first boot after a new `EEPROM_VERSION`), `load()` falls back to the defaults. The shipped
+      config has `EEPROM_SETTINGS` and `EEPROM_AUTO_INIT` on and `EEPROM_INIT_NOW` off.
+    - 2.1.3: with `EEPROM_AUTO_INIT`, it calls `init_eeprom()` (`reset()`, then `save()`) and shows
+      "EEPROM Initialized" on the LCD and serial only when `init_eeprom()` returns true. Without an
+      init option it calls `reset()` alone.
+    - The port called `reset()`, then `init_eeprom()` (a second `reset()`), and showed "EEPROM
+      Initialized" whatever `init_eeprom()` returned.
+    - Reachable on the shipped config: at boot (`first_load()`), with M501, and with the DWIN
+      Control > Load item, each time the stored data is not valid. The second `reset()` runs on every
+      such fallback. The message after a failed save needs `save()` to return false. On the shipped
+      boards (BL24CXX I2C EEPROM, `access_start()` always returns true) that happens through the size
+      check: `EEPROM_WRITE()` ignores `write_data()`'s result, but a byte that does not read back
+      makes `write_data()` return before it advances the position, so the data size comes out short
+      and `save()` returns false. So an EEPROM that does not take a data write is the case where the
+      port showed "EEPROM Initialized" and 2.1.3 does not. How often that happens on a printer was
+      not measured.
+    - Behaviour change on this printer: when the stored settings are not valid, the defaults are now
+      applied by one `reset()` instead of two. Read from the source, `reset()` only sets defaults, so
+      the settings that result are expected to be the same; this was not checked line by line or
+      run on hardware. When the save works, "EEPROM Initialized" shows once on the LCD and serial, as
+      before. When the save fails, it no longer shows; the defaults are still in use, and nothing is
+      stored, as before. Valid EEPROM data loads as before.
+    - Exact copy of the 2.1.3 lines, including the `#else` branch, which compiles out on the shipped
+      config. No suspected upstream issue was found in the copied lines; item 26 covers a suspected
+      upstream issue in `save()`, which this patch does not change.
+    - Not in this patch: 2.1.3 also returns `ERR_EEPROM_NOPROM` from `_load()` when `EEPROM_START()`
+      fails and then skips the LCD alert for it in `validate()`. The port returns no error there. On
+      the shipped boards `EEPROM_START()` does not fail (`access_start()` always returns true), so
+      this is not reachable and is left as is.
+    - `tests/test-eeprom-init.sh` cuts the tree's `load()` from settings.cpp and `init_eeprom()` from
+      settings.h and builds them on the host twice, with `EEPROM_AUTO_INIT` (the shipped config) and
+      with no init option. `validate()`, `_load()`, `reset()`, `save()` and `report()` are stubs that
+      count calls, and the LCD and serial messages are recorded. It checks a valid EEPROM, a valid
+      EEPROM with a failed read, and an invalid EEPROM with a working and with a failed save: the
+      return value, how many times `reset()` and `save()` run and in what order, and the messages.
+      The byte-for-byte match (by sha256) of `load()` and `init_eeprom()`, the callers, how `save()`
+      can fail, the shipped config, the EEPROM type in the board's pins.h entry (C13 and C14), the
+      BL24CXX HAL and the DWIN Load item get a source-contract check only. Pinned base and patch 20:
+      28 pass, 5 fail. Patch 21: 33 pass. The same counts on the C13 and C14 trees staged by
+      build.sh, before and after patch 21. Upstream 2.1.3: 28 pass, 5 skipped (its config is not the
+      port's: no DWIN screen and no CREALITY_V3_GD303 pins file). Host simulation only, not run on
+      hardware.
+
+26. Suspected upstream issue in 2.1.3 `MarlinSettings::save()` (module/settings.cpp), which patch 21
+    does not change. Read from the source only: unverified, not run, not verified on hardware, and
+    not fixed.
+    - `save()` takes the size check before it writes the header (`version_str`, then `final_crc`),
+      and `EEPROM_WRITE()` ignores `write_data()`'s result. So a byte of the header that does not
+      read back prints "Error writing to EEPROM!" but `save()` still returns true. M500 then reports
+      the settings as stored, and with patch 21's copied `if (init_eeprom())` the fallback still
+      shows "EEPROM Initialized". The port's `save()` and 2.1.3's have this order alike.
+    - Reachability on the shipped config: only when the BL24CXX does not take one of the header
+      bytes (the first 6 bytes written at offset 100) while the data bytes were written. The next
+      boot then finds a version or CRC mismatch and falls back to the defaults again (item 25), so
+      the settings are not silently corrupted. A failed data byte is caught by the size check.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.

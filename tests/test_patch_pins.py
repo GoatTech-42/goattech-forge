@@ -29,7 +29,7 @@ class PatchPins(unittest.TestCase):
         self.build.write_text(self.build.read_text().replace(old, new))
 
     def test_clean(self):
-        self.assertEqual(pins.verify(self.root), 20)
+        self.assertEqual(pins.verify(self.root), 21)
 
     def test_e_step_remainder_last(self):
         # The planner patch is pinned as patch 7 and applied after the menu patch.
@@ -265,6 +265,23 @@ class PatchPins(unittest.TestCase):
 
     def test_patch20_tamper(self):
         path = self.root/'patches/forge-shared-enable-trust.patch'
+        path.write_bytes(path.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
+            pins.verify(self.root)
+
+    def test_eeprom_init_last(self):
+        # The EEPROM init fallback patch is pinned as patch 21 and applied after patch 20.
+        build = self.build.read_text()
+        self.assertIn('FORGE_PATCH21="patches/forge-eeprom-init.patch"', build)
+        self.assertLess(build.index('apply "$PATCH_FILE20"'), build.index('apply "$PATCH_FILE21"'))
+
+    def test_missing_patch21_declaration(self):
+        self.edit('FORGE_PATCH21=', 'OLD_PATCH21=')
+        with self.assertRaisesRegex(ValueError, 'exactly one'):
+            pins.verify(self.root)
+
+    def test_patch21_tamper(self):
+        path = self.root/'patches/forge-eeprom-init.patch'
         path.write_bytes(path.read_bytes() + b'\n')
         with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
             pins.verify(self.root)

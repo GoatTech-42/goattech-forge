@@ -1,0 +1,26 @@
+diff --git a/Marlin/src/module/settings.cpp b/Marlin/src/module/settings.cpp
+index 0e47532..bb19154 100644
+--- a/Marlin/src/module/settings.cpp
++++ b/Marlin/src/module/settings.cpp
+@@ -3315,13 +3315,16 @@ void MarlinSettings::postprocess() {
+     }
+ 
+     // Otherwise reset settings to default "factory settings"
+-    reset();
+ 
+-    // Options to overwrite the EEPROM on error
+     #if ANY(EEPROM_AUTO_INIT, EEPROM_INIT_NOW)
+-      (void)init_eeprom();
+-      LCD_MESSAGE(MSG_EEPROM_INITIALIZED);
+-      SERIAL_ECHO_MSG(STR_EEPROM_INITIALIZED);
++      // Overwrite the EEPROM data on error. Defaults are applied even if it can't be written.
++      if (init_eeprom()) {
++        LCD_MESSAGE(MSG_EEPROM_INITIALIZED);
++        SERIAL_ECHO_MSG(STR_EEPROM_INITIALIZED);
++      }
++    #else
++      // The user can write settings to EEPROM later
++      reset();
+     #endif
+ 
+     return false;

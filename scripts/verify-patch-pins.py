@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Verify build.sh's twenty patch declarations without executing shell code."""
+"""Verify build.sh's twenty-one patch declarations without executing shell code."""
 import hashlib
 import pathlib
 import re
 import sys
 
-PATCH_COUNT = 20
+PATCH_COUNT = 21
 
 
 def verify(root):
