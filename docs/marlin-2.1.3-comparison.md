@@ -627,6 +627,56 @@ reviewed line by line, so an absence from this list is not a clean bill.
       way. NOT reachable from the DWIN screen alone, with no host sending.
     - The host test does not model serial input during the quickstop, so it does not cover this case.
 
+24. Shared stepper enable pin and axis trust (module/stepper.cpp). Patch 20
+    (`patches/forge-shared-enable-trust.patch`) ports 2.1.3's `_disable_axis_steppers()` and
+    `_disable_overlapping_axes()` helpers and their calls in `disable_axis()` and `disable_extruder()`.
+    After the patch, the tree's stepper.cpp from `void Stepper::enable_axis(` to the end of
+    `disable_axis()` (helpers and doc comment included), and `enable_extruder()` with
+    `disable_extruder()`, were diffed against 2.1.3 and are identical. The rest of stepper.cpp is
+    not claimed to match.
+    - The shipped board (`pins_CREALITY_V3_GD303.h`) drives the X, Y, Z and E0 enable lines from one
+      pin, PC3. `can_axis_disable()` only lets that pin go off once every axis on it is marked
+      disabled, so the last axis disabled powers off all four motors.
+    - 2.1.3: when the pin goes off, `_disable_overlapping_axes()` also runs `DISABLE_AXIS_<N>()` for
+      every other axis on that pin, and `DISABLE_AXIS_<N>()` marks the axis untrusted
+      (`motion.set_axis_untrusted()`).
+    - The port ran `DISABLE_AXIS_<N>()` only for the axis that was being disabled when the pin went
+      off. The other axes lost power but stayed trusted. After M84 (`disable_all_steppers()` disables
+      E0 last, so no axis was marked untrusted) X, Y and Z all stayed trusted; with E0 never enabled,
+      Z was marked untrusted and X and Y were not.
+    - Reachable on the shipped config: M84 or M18 with no axes, the DWIN Prepare > Disable steppers
+      item (injects M84), the shipped SD abort G-code (ends with M84), the DWIN screens that call
+      `planner.finish_and_disable()`, M81, and M18/M84 with axes when the last enabled axis on the pin
+      is among them (for example `M18 X Y Z E`). `M84 X Y E` leaves Z enabled, so the pin stays on
+      and nothing changes there in either tree.
+    - Behaviour change on this printer: when the shared enable pin goes off, X, Y and Z are now all
+      marked untrusted, as in 2.1.3. They stay untrusted until they are homed again; powering the
+      motors back on (M17 or the next move) does not restore it. Homed bits are not touched, so
+      `G28 O` and `homing_needed()` behave as before (`HOME_AFTER_DEACTIVATE` is off). What reads
+      trust on the shipped config: the DWIN position line now blinks blank for an untrusted axis (the
+      reduced-accuracy warning; `DISABLE_REDUCED_ACCURACY_WARNING` is off), and a probe with Z
+      untrusted may now go 10 mm further below the expected trigger point before it stops
+      (`probe.cpp`, `z_probe_low_point`). `HOME_BEFORE_FILAMENT_CHANGE` and `EP_BABYSTEPPING` are off,
+      so M600 and M293/M294 do not change. When the pin stays on (another axis on it is still
+      enabled), nothing changes, and the M18/M84 shared-pin warnings print as before.
+    - Exact copy of the 2.1.3 lines, including the `TERN_(EXTENSIBLE_UI, ...)` line, which compiles
+      to nothing on the shipped config. No suspected upstream issue was found in the copied lines
+      while reading them; none is listed.
+    - `tests/test-shared-enable-trust.sh` cuts the tree's stepper.h enable-overlap block and its
+      `axis_enabled`, `mark_axis_enabled()`, `mark_axis_disabled()` and `can_axis_disable()`, its
+      indirection.h enable and disable macros for X, Y, Z and E0, its stepper.cpp `enable_axis()` to
+      `disable_axis()` and `enable_extruder()` to `disable_all_steppers()`, and its
+      `try_to_disable()` from M17_M18_M84.cpp, and builds them on the host with the shipped pins
+      (all four enable lines on one pin) and flags. It checks M84 after a print, M84 with E0 never
+      enabled, `M84 X Y E`, `M18 X Y Z E`, `M18 E`, `M18 Z`, `M18 X` then `M18 Y Z E`, and M84
+      then M17: whether the pin is off, which axes are trusted, and the shared-pin warnings. The pin,
+      the motion trust bits and serial are stubs. The byte-for-byte match (by sha256), the M18/M84
+      and `finish_and_disable()` paths, the shipped pins and flags, the probe low point and the DWIN
+      trust and Disable steppers sites get a source-contract check only. Pinned base and patch 19:
+      39 pass, 21 fail. Patch 20: 60 pass. Upstream 2.1.3: 56 pass, 4 skipped (its config is not the
+      port's: no DWIN screen and no CREALITY_V3_GD303 pins file). Host simulation only, not run on
+      hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
