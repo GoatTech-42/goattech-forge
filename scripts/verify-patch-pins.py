@@ -79,13 +79,19 @@ def verify_ci_gates(root):
     lines = workflow.splitlines()
     if len(re.findall(r'^ +board: \[c13, c14\]', workflow, re.M)) != 1:
         raise ValueError('CI matrix must cover exactly boards c13 and c14')
+    # Nothing may drop a board job, skip a step or let a failing step pass.
+    for line in lines:
+        key = re.match(r'^\s*(?:- )?(include|exclude|if|continue-on-error)\s*:', line)
+        if key:
+            raise ValueError(f'CI must not use {key.group(1)}: {line.strip()}')
     if [line.strip() for line in lines].count(STAGE_STEP) != 1:
         raise ValueError('CI must run build.sh --stage-only once per matrix board')
     tests = sorted((root / 'tests').glob('test-*.sh'))
     if not tests:
         raise ValueError('no tests/test-*.sh found')
     for test in tests:
-        pattern = r'^(?: +|.* run: )bash tests/' + re.escape(test.name) + r'(?: |$)'
+        # A line of a run block, or a one-line run: field; never a comment.
+        pattern = r'^(?: +| +(?:- )?run: )bash tests/' + re.escape(test.name) + r'(?: |$)'
         if not re.search(pattern, workflow, re.M):
             raise ValueError(f'CI does not run tests/{test.name}')
     uses = [line for line in lines if re.match(r'^\s*(?:- )?uses:', line)]

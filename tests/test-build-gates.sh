@@ -117,7 +117,7 @@ PY
 verify_pins "$d"; [ $? -ne 0 ]; chk "verify-patch-pins rejects a test script CI does not run" $?
 missing=0
 for t in "$ROOT"/tests/test-*.sh; do
-  grep -qE "^( +|.* run: )bash tests/$(basename "$t")( |$)" "$ROOT/.github/workflows/patch-chain-tests.yml" || { echo "  not run in CI: $(basename "$t")"; missing=1; }
+  grep -qE "^( +| +(- )?run: )bash tests/$(basename "$t")( |$)" "$ROOT/.github/workflows/patch-chain-tests.yml" || { echo "  not run in CI: $(basename "$t")"; missing=1; }
 done
 chk "CI runs every tests/test-*.sh in this repo" $missing
 

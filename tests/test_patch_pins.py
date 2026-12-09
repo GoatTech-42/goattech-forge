@@ -358,6 +358,35 @@ class PatchPins(unittest.TestCase):
                     pins.verify_ci_gates(self.root)
                 self.workflow.write_text(original)
 
+    def test_ci_commented_test(self):
+        for name, prefix in (('test-eeprom-init.sh', '# '), ('test-harness-real-planner.sh', '# run: ')):
+            with self.subTest(test=name):
+                original = self.workflow.read_text()
+                changed = re.sub(r'^( +)(run: )?bash tests/' + re.escape(name), lambda m: m.group(1) + prefix + 'bash tests/' + name, original, count=1, flags=re.M)
+                self.assertNotEqual(changed, original)
+                self.workflow.write_text(changed)
+                with self.assertRaisesRegex(ValueError, 'CI does not run tests/'+name):
+                    pins.verify_ci_gates(self.root)
+                self.workflow.write_text(original)
+
+    def test_ci_skipped_or_dropped_job(self):
+        stage = '        run: |\n          set -euo pipefail\n          ' + pins.STAGE_STEP
+        cases = (
+            (stage, '        if: false\n' + stage, 'if'),
+            (stage, '        continue-on-error: true\n' + stage, 'continue-on-error'),
+            ('board: [c13, c14]', 'board: [c13, c14]\n        exclude:\n          - board: c13', 'exclude'),
+            ('board: [c13, c14]', 'board: [c13, c14]\n        include:\n          - board: c15', 'include'),
+            ('    runs-on: ubuntu-24.04', "    if: github.event_name == 'push'\n    runs-on: ubuntu-24.04", 'if'),
+        )
+        for old, new, key in cases:
+            with self.subTest(key=key, new=new):
+                original = self.workflow.read_text()
+                self.assertIn(old, original)
+                self.workflow.write_text(original.replace(old, new, 1))
+                with self.assertRaisesRegex(ValueError, 'CI must not use '+key):
+                    pins.verify_ci_gates(self.root)
+                self.workflow.write_text(original)
+
     def test_ci_no_tests_found(self):
         for path in (self.root/'tests').glob('test-*.sh'):
             path.unlink()

@@ -37,11 +37,12 @@ exact upstream lines before patching and fails closed if upstream changes.
 `--stage-only` runs every staging check a build runs (upstream pin, branding,
 each Forge patch pin, the content hash of every patched file, and the exact
 list of changed files) and stops before PlatformIO. A freshly staged tree and
-a reused one pass the same checks. CI runs it for both boards on every push
-and pull request, and `scripts/verify-patch-pins.py` also fails when a patch
+a reused one pass the same checks. CI runs it for both boards on pushes to
+`main` and on every pull request, and `scripts/verify-patch-pins.py` also fails when a patch
 is declared past the pinned count, a patch file is not pinned, a
-`tests/test-*.sh` script is not run in CI, or the CI action or runner image
-is not pinned.
+`tests/test-*.sh` script is not run in CI, the CI action or runner image is
+not pinned, or the workflow uses `if:`, `continue-on-error:`, or a matrix
+`include:`/`exclude:` that could skip a step or drop a board job.
 
 Output: `dist/GoatTech-Ender3V3SE-<board>-v<version>.bin`, with a sha256
 printed at the end of the build. Both targets compile green at the pinned
