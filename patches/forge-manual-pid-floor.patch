@@ -1,0 +1,20 @@
+diff --git a/Marlin/src/lcd/dwin/creality/dwin.cpp b/Marlin/src/lcd/dwin/creality/dwin.cpp
+index dd0f789..c9c18df 100644
+--- a/Marlin/src/lcd/dwin/creality/dwin.cpp
++++ b/Marlin/src/lcd/dwin/creality/dwin.cpp
+@@ -5194,6 +5194,7 @@ void HMI_HM_PID_Value_Set() // Manually set pid value
+     if (Apply_Encoder(encoder_diffState, HMI_ValueStruct.HM_PID_Temp_Value))
+     {
+       // Clicked the confirm button
++      NOLESS(HMI_ValueStruct.HM_PID_Temp_Value, 0); // no negative PID gains
+       checkkey = HM_SET_PID;
+       EncoderRate.enabled = false;
+       if (WITHIN(HMI_flag.HM_PID_ROW, 1, 6))
+@@ -5209,6 +5210,7 @@ void HMI_HM_PID_Value_Set() // Manually set pid value
+ #endif
+       return;
+     }
++    NOLESS(HMI_ValueStruct.HM_PID_Temp_Value, 0); // no negative PID gains
+     HMI_ValueStruct.HM_PID_Value[select_hm_set_pid.now] = HMI_ValueStruct.HM_PID_Temp_Value / 100;
+ #if ENABLED(DWIN_CREALITY_480_LCD)
+     DWIN_Draw_FloatValue(true, true, 0, font8x16, Color_White, Select_Color, 3, 2, 200, MBASE(HMI_flag.HM_PID_ROW), HMI_ValueStruct.HM_PID_Temp_Value);

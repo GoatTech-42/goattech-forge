@@ -31,7 +31,7 @@ class PatchPins(unittest.TestCase):
         self.build.write_text(self.build.read_text().replace(old, new))
 
     def test_clean(self):
-        self.assertEqual(pins.verify(self.root), 21)
+        self.assertEqual(pins.verify(self.root), 22)
 
     def test_e_step_remainder_last(self):
         # The planner patch is pinned as patch 7 and applied after the menu patch.
@@ -288,6 +288,23 @@ class PatchPins(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
             pins.verify(self.root)
 
+    def test_manual_pid_floor_last(self):
+        # The manual PID editor floor patch is pinned as patch 22 and applied after patch 21.
+        build = self.build.read_text()
+        self.assertIn('FORGE_PATCH22="patches/forge-manual-pid-floor.patch"', build)
+        self.assertLess(build.index('apply "$PATCH_FILE21"'), build.index('apply "$PATCH_FILE22"'))
+
+    def test_missing_patch22_declaration(self):
+        self.edit('FORGE_PATCH22=', 'OLD_PATCH22=')
+        with self.assertRaisesRegex(ValueError, 'exactly one'):
+            pins.verify(self.root)
+
+    def test_patch22_tamper(self):
+        path = self.root/'patches/forge-manual-pid-floor.patch'
+        path.write_bytes(path.read_bytes() + b'\n')
+        with self.assertRaisesRegex(ValueError, 'SHA256 mismatch'):
+            pins.verify(self.root)
+
     def test_ci_order_matches(self):
         pins.verify_ci_order(self.root)
 
@@ -319,11 +336,11 @@ class PatchPins(unittest.TestCase):
             path.write_bytes(original)
 
     def test_declaration_past_count(self):
-        self.build.write_text(self.build.read_text()+'\nFORGE_PATCH22="patches/forge-diag-menu.patch"\n')
-        with self.assertRaisesRegex(ValueError, 'FORGE_PATCH22: declared past'):
+        self.build.write_text(self.build.read_text()+'\nFORGE_PATCH23="patches/forge-diag-menu.patch"\n')
+        with self.assertRaisesRegex(ValueError, 'FORGE_PATCH23: declared past'):
             pins.verify(self.root)
-        self.build.write_text(self.build.read_text().replace('FORGE_PATCH22=', 'EXPECTED_PATCH22_SHA256='))
-        with self.assertRaisesRegex(ValueError, 'EXPECTED_PATCH22_SHA256: declared past'):
+        self.build.write_text(self.build.read_text().replace('FORGE_PATCH23=', 'EXPECTED_PATCH23_SHA256='))
+        with self.assertRaisesRegex(ValueError, 'EXPECTED_PATCH23_SHA256: declared past'):
             pins.verify(self.root)
 
     def test_unpinned_patch_file(self):

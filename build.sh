@@ -10,7 +10,8 @@
 # parsing, queue command fetch, extruder-only moves, post-load purge length,
 # G30 homing check, heater watch hand-off, pause temperature wait, M109/M190
 # settle wait, FT Motion shaper gains, SD abort G-code, shared stepper
-# enable pin, EEPROM init fallback), and builds exactly one binary for
+# enable pin, EEPROM init fallback, manual PID editor floor), and builds
+# exactly one binary for
 # exactly one board.
 #
 # Safety gate: build only the target matching the printer's physically
@@ -91,6 +92,9 @@ EXPECTED_PATCH20_SHA256="85ee92f60ca7eda63920be9393481d1242d4021ff6f427d550326d9
 # Patch 21: EEPROM init fallback in MarlinSettings::load() (module/settings.cpp) from Marlin 2.1.3 (applied last, same strict pin)
 FORGE_PATCH21="patches/forge-eeprom-init.patch"
 EXPECTED_PATCH21_SHA256="87f88b6835d84d49c784479deef03ee397a5ab1b07a18db71b89b858d8fced58"
+# Patch 22: manual PID editor never applies a negative gain (lcd/dwin/creality/dwin.cpp, port-specific code with no 2.1.3 counterpart; applied last, same strict pin)
+FORGE_PATCH22="patches/forge-manual-pid-floor.patch"
+EXPECTED_PATCH22_SHA256="b887c0e8721696110566458f552056af89746581a230ea7293e0f9c14060d83d"
 # Full-content hashes of every file the patches touch, after applying the
 # full pinned patch chain to the pinned upstream source. Identical for both boards
 # (the patched files are byte-identical across the two pins).
@@ -98,7 +102,7 @@ EXPECTED_ADV_SHA256="f7d60f5273e82b28c6ed34af506fb11faef0df0cea1cc3984084606fb1d
 EXPECTED_CARDREADER_SHA256="d21515e3650c9c97bb8494bd95c48f7ad54f9b9611c5858a877df5d89608048b"
 EXPECTED_FORGEDIAGH_SHA256="c348e7a0a5a899689818ed0c3f05727c50e000b619914d4d5a625900b26d6729"
 EXPECTED_FORGEDIAGCPP_SHA256="505c4eda1f357a26f8df47d75f212aedf17606ee6e81cc6aaad7b78c0f097455"
-EXPECTED_DWINCPP_SHA256="e042b0320c0f2df40a577a93ee33444648ea7239be1f113d4b4d125a719b702b"
+EXPECTED_DWINCPP_SHA256="39efc39644d15d58072ab37ee1a891058a994511c2267c310d893ca9133b17e7"
 EXPECTED_DWINH_SHA256="9e9c4bee320819789f4f1af70da05761c7182012fe32ba222b20fd4c161f3476"
 EXPECTED_LANGEN_SHA256="e3c389755f03beceb4edc995ea071c32c022ddfb47681d2c2252c2102cb7be25"
 EXPECTED_PLANNERCPP_SHA256="1c9b388ddf04dc8c8d56dd5e66ac6d59da976c8ec1d3ef53fc9af3b050393434"
@@ -459,6 +463,14 @@ if [ "$READY" -eq 0 ]; then
   git -C "$SRC" apply --check "$PATCH_FILE21" || fail "Forge patch 21 does not apply cleanly on top of the shared stepper enable pin patch"
   git -C "$SRC" apply "$PATCH_FILE21"
   echo "Applied Forge patch $FORGE_PATCH21 (sha256 $EXPECTED_PATCH21_SHA256)"
+  PATCH_FILE22="$SCRIPT_DIR/$FORGE_PATCH22"
+  [ -f "$PATCH_FILE22" ] || fail "Forge patch 22 missing: $PATCH_FILE22"
+  ACTUAL_PATCH22_SHA256=$(sha256sum "$PATCH_FILE22" | cut -d' ' -f1)
+  [ "$ACTUAL_PATCH22_SHA256" = "$EXPECTED_PATCH22_SHA256" ] \
+    || fail "Forge patch 22 content mismatch (got $ACTUAL_PATCH22_SHA256); refusing to apply an unverified patch"
+  git -C "$SRC" apply --check "$PATCH_FILE22" || fail "Forge patch 22 does not apply cleanly on top of the EEPROM init fallback patch"
+  git -C "$SRC" apply "$PATCH_FILE22"
+  echo "Applied Forge patch $FORGE_PATCH22 (sha256 $EXPECTED_PATCH22_SHA256)"
 
   verify_worktree_files || fail "post-patch worktree content mismatch; refusing to build an unverified tree"
   [ "$(git -C "$SRC" status --porcelain)" = "$EXPECTED_PORCELAIN" ] \
