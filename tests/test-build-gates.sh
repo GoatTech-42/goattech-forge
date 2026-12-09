@@ -94,15 +94,17 @@ python3 - "$d/build.sh" <<'PY'
 import sys
 p = sys.argv[1]
 t = open(p).read()
-k = 'EXPECTED_PATCH21_SHA256='
+import re
+n = max(int(m) for m in re.findall(r'^EXPECTED_PATCH(\d+)_SHA256=', t, re.M))
+k = 'EXPECTED_PATCH%d_SHA256=' % n
 i = t.index('\n', t.index(k)) + 1
-t = t[:i] + 'FORGE_PATCH22="patches/forge-unchecked.patch"\nEXPECTED_PATCH22_SHA256="%s"\n' % ('0' * 64) + t[i:]
+t = t[:i] + 'FORGE_PATCH{0}="patches/forge-unchecked.patch"\nEXPECTED_PATCH{0}_SHA256="{1}"\n'.format(n + 1, '0' * 64) + t[i:]
 open(p, 'w').write(t)
 PY
 : > "$d/patches/forge-unchecked.patch"
-verify_pins "$d"; [ $? -ne 0 ]; chk "verify-patch-pins rejects a patch 22 declaration past its count" $?
+verify_pins "$d"; [ $? -ne 0 ] && grep -q "declared past" "$d/verify.log"; chk "verify-patch-pins rejects a patch declaration past its count" $?
 d=$(fresh orphan); cp "$d/patches/forge-eeprom-init.patch" "$d/patches/forge-orphan.patch"
-verify_pins "$d"; [ $? -ne 0 ]; chk "verify-patch-pins rejects a patch file build.sh does not pin" $?
+verify_pins "$d"; [ $? -ne 0 ] && grep -q "patch file not pinned" "$d/verify.log"; chk "verify-patch-pins rejects a patch file build.sh does not pin" $?
 
 # 5. Every test script in tests/ must run in CI.
 d=$(fresh ci-missing-test)
@@ -114,7 +116,7 @@ line = '          bash tests/test-eeprom-init.sh "$T"\n'
 assert t.count(line) == 1
 open(p, 'w').write(t.replace(line, ''))
 PY
-verify_pins "$d"; [ $? -ne 0 ]; chk "verify-patch-pins rejects a test script CI does not run" $?
+verify_pins "$d"; [ $? -ne 0 ] && grep -q "CI does not run tests/test-eeprom-init.sh" "$d/verify.log"; chk "verify-patch-pins rejects a test script CI does not run" $?
 missing=0
 for t in "$ROOT"/tests/test-*.sh; do
   grep -qE "^( +| +(- )?run: )bash tests/$(basename "$t")( |$)" "$ROOT/.github/workflows/patch-chain-tests.yml" || { echo "  not run in CI: $(basename "$t")"; missing=1; }
@@ -124,10 +126,10 @@ chk "CI runs every tests/test-*.sh in this repo" $missing
 # 6. CI actions and runner image must be pinned.
 d=$(fresh ci-unpinned)
 sed -i -E 's|uses: actions/checkout@[^ ]+.*$|uses: actions/checkout@v4|' "$d/.github/workflows/patch-chain-tests.yml"
-verify_pins "$d"; [ $? -ne 0 ]; chk "verify-patch-pins rejects an action not pinned to a commit" $?
+verify_pins "$d"; [ $? -ne 0 ] && grep -q "not pinned to a commit" "$d/verify.log"; chk "verify-patch-pins rejects an action not pinned to a commit" $?
 d=$(fresh ci-latest)
 sed -i -E 's|runs-on: .*$|runs-on: ubuntu-latest|' "$d/.github/workflows/patch-chain-tests.yml"
-verify_pins "$d"; [ $? -ne 0 ]; chk "verify-patch-pins rejects a floating -latest runner image" $?
+verify_pins "$d"; [ $? -ne 0 ] && grep -q "runner image not pinned" "$d/verify.log"; chk "verify-patch-pins rejects a floating -latest runner image" $?
 
 echo "build gates: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

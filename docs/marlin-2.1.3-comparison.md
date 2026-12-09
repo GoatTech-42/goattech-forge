@@ -741,6 +741,50 @@ reviewed line by line, so an absence from this list is not a clean bill.
       boot then finds a version or CRC mismatch and falls back to the defaults again (item 25), so
       the settings are not silently corrupted. A failed data byte is caught by the size check.
 
+27. Manual PID editor floor (lcd/dwin/creality/dwin.cpp `HMI_HM_PID_Value_Set()`). Patch 22
+    (`patches/forge-manual-pid-floor.patch`). This is port-specific code. Marlin 2.1.3's
+    `DWIN_CREALITY_LCD` screen has no manual PID editor, so there is nothing upstream to port. The
+    fix is the smallest change that removes the bug. For reference only, 2.1.3's ProUI PID editor
+    (`setKp()`, not compiled on this printer) has a floor of 0.
+    - The editor is Control > Temperature > manual PID. Its six rows are nozzle P, I and D and bed
+      P, I and D. The encoder changes the value in steps of 0.01. Fast turning multiplies the step by
+      up to 100 (`EncoderRate` is on in this editor).
+    - Before the patch the value had no lower bound. Turning down past 0.00 gave a negative value.
+      The screen could not draw it correctly. On confirm, the negative value went into
+      `HMI_ValueStruct.HM_PID_Value[]` and into the heater's live gain: `Kp` as is, `Ki` and `Kd`
+      through `scalePID_i()` and `scalePID_d()`. Leaving the editor with Back calls
+      `settings.save()`, so the negative gain was also stored in the EEPROM.
+    - Reachable on the shipped config (`PIDTEMP` and `PIDTEMPBED` on, 320 px DWIN screen) on both
+      boards. Nozzle I (3.93) and bed I (14.29) go below 0 after a few fast turns.
+    - Read from the source (not run on a heater): `PID_t::get_pid_output()` (module/temperature.h)
+      clamps the output to 0..`MAX_POW`, and the integral term to 0..`MAX_POW - MIN_POW`. Inside
+      `PID_FUNCTIONAL_RANGE` the error is target minus current, so a negative gain can add heater
+      output, not only lower it. A negative `Kp` adds output while the temperature is above the
+      target. A negative `Kd` adds output while the temperature is rising. A negative `Ki` builds up
+      the integral term while the temperature is above the target, up to full power, and brings it
+      back down to 0 while below. So the heater can be driven past its target as well as held below
+      it. Outside that band the output is full power or off, as before.
+    - Patch 22 adds `NOLESS(HMI_ValueStruct.HM_PID_Temp_Value, 0)` in both paths of the editor:
+      turning, and confirming. A value already stored below 0 (saved by the unpatched firmware)
+      becomes 0.00 when its row is confirmed.
+    - No ceiling was added. A gain above the screen's 999.99 can come from autotune or M301/M304,
+      and it is kept as edited. Values from 0.00 up behave as before.
+    - Not changed: the auto-PID target editor (`HMI_AUTO_PID_Value_Set()`) keeps its target in a
+      `uint16_t`. A turn larger than the current value would wrap it and then clamp it to the
+      maximum. On the shipped firmware the fast encoder rate is off for that editor (commented out
+      there by Creality "to solve the problem of hot bed value jump"), so a single turn step is 1
+      and the 60 °C / 100 °C minimums cannot wrap. Not reachable as shipped, so left as is.
+    - `tests/test-manual-pid.sh` cuts the tree's `Apply_Encoder()`, `Set_HM_Value_PID()` and
+      `HMI_HM_PID_Value_Set()` out of dwin.cpp and builds them on the host with the encoder, the
+      screen and the heaters stubbed. For each of the six rows it checks four things: turning past
+      0.00 at the fast rate stops at 0.00 on the screen; the confirmed value and the applied gain are
+      0; an ordinary edit inside the range applies the edited value; a stored -5.00 confirmed
+      unchanged applies no negative gain. It also checks that 1500.01 for bed D is kept. When the
+      tree has the floor, the test also removes it again and requires the same 24 checks to fail.
+      Counts: pinned base and patch 21, 7 pass and 24 fail; patch 22, 31 pass. The same counts hold
+      on the C13 and C14 trees staged by build.sh, before and after patch 22. Upstream 2.1.3: no
+      counterpart (not run). Host simulation only, not run on hardware.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
