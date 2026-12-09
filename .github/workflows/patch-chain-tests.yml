@@ -68,6 +68,7 @@ jobs:
           bash tests/test-sd-abort-gcode.sh "$T"
           bash tests/test-shared-enable-trust.sh "$T"
           bash tests/test-eeprom-init.sh "$T"
+          bash tests/test-manual-pid.sh "$T"
           bash tests/test-fan-tail-trace.sh "$T"
           bash tests/test-menu-source-contract.sh "$T"
           bash tests/test-menu-source.sh "$T" --source-only
