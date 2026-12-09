@@ -756,11 +756,14 @@ reviewed line by line, so an absence from this list is not a clean bill.
       `settings.save()`, so the negative gain was also stored in the EEPROM.
     - Reachable on the shipped config (`PIDTEMP` and `PIDTEMPBED` on, 320 px DWIN screen) on both
       boards. Nozzle I (3.93) and bed I (14.29) go below 0 after a few fast turns.
-    - Read from the source (not run on a heater): `PID_t::get_pid_output()` clamps the output to
-      0..`MAX_POW`, and the integral term to 0 or more. So a negative `Kp` or `Kd` can only pull the
-      output down while the temperature is inside `PID_FUNCTIONAL_RANGE`, and a negative `Ki` adds
-      nothing. The heater may then not hold its target. Outside that band the output is full power
-      or off, as before.
+    - Read from the source (not run on a heater): `PID_t::get_pid_output()` (module/temperature.h)
+      clamps the output to 0..`MAX_POW`, and the integral term to 0..`MAX_POW - MIN_POW`. Inside
+      `PID_FUNCTIONAL_RANGE` the error is target minus current, so a negative gain can add heater
+      output, not only lower it. A negative `Kp` adds output while the temperature is above the
+      target. A negative `Kd` adds output while the temperature is rising. A negative `Ki` builds up
+      the integral term while the temperature is above the target, up to full power, and brings it
+      back down to 0 while below. So the heater can be driven past its target as well as held below
+      it. Outside that band the output is full power or off, as before.
     - Patch 22 adds `NOLESS(HMI_ValueStruct.HM_PID_Temp_Value, 0)` in both paths of the editor:
       turning, and confirming. A value already stored below 0 (saved by the unpatched firmware)
       becomes 0.00 when its row is confirmed.
