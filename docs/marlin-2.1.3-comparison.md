@@ -803,9 +803,12 @@ reviewed line by line, so an absence from this list is not a clean bill.
     - An explicit `Z` on M600 gives the same result in both trees only when both use the same
       `NOZZLE_PARK_Z_RAISE_MIN` and `Z_MAX_POS`. With each tree's own shipped config, `M600 Z10` at
       current Z10 gives 12 upstream (2 mm raise) and 15 in the port (5 mm raise).
-    - It also applies to filament runout, because `FILAMENT_RUNOUT_SCRIPT` is `"M600"`.
-    - X and Y park at 0, 0 in both. The 40 looks like a deliberate Creality-style choice, but no commit
-      in this repo says so. Read from the source only; not run on a printer and no host test added.
+    - It also applies to filament runout, because the port's config sets `FILAMENT_RUNOUT_SCRIPT` to
+      `"M600"`.
+    - With the port's config, X and Y park at 0, 0 in both trees; the upstream config parks X and Y
+      at X_MIN_POS + 10, Y_MAX_POS - 10. The 40 looks like a deliberate Creality-style choice, but no
+      commit in this repo says so. Read from the source only; not run on a printer and no host test
+      added.
 
 ## Port-only additions (not in upstream 2.1.3)
 
