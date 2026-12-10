@@ -785,6 +785,31 @@ reviewed line by line, so an absence from this list is not a clean bill.
       on the C13 and C14 trees staged by build.sh, before and after patch 22. Upstream 2.1.3: no
       counterpart (not run). Host simulation only, not run on hardware.
 
+28. M600 and runout park height (gcode/feature/pause/M600.cpp). Not patched; a documented
+    divergence. 2.1.3 starts M600 with `xyz_pos_t park_point NOZZLE_PARK_POINT;`. The upstream 2.1.3
+    `Configuration.h` has `NOZZLE_PARK_POINT { (X_MIN_POS + 10), (Y_MAX_POS - 10), 20 }`,
+    `NOZZLE_PARK_Z_RAISE_MIN 2` and `Z_MAX_POS 200`. The port's shipped `Configuration.h` has
+    `NOZZLE_PARK_POINT { (0), (0), 0 }`, `NOZZLE_PARK_Z_RAISE_MIN 5` and `Z_MAX_POS 250`. The
+    port's M600 starts with `xyz_pos_t park_point { (0), (0), 40 };`. Numbers below are for the port's
+    config unless a line says upstream.
+    - `pause_print()` calls `Nozzle::park_mode_0_height(park_point.z)` (libs/nozzle.cpp, same code in
+      both trees): `max(park_z, min(Z_MAX_POS, current_z + NOZZLE_PARK_Z_RAISE_MIN))`. `Z_MAX_POS`
+      caps only the current-Z-plus-raise term, not the final height, so a `park_point.z` above
+      `Z_MAX_POS` (for example `M600 Z300`) is still used as given.
+    - Against the port's own config (Z0 park point, 5 mm raise, Z250), a 2.1.3 M600 with no `Z` word
+      lifts the nozzle up to 5 mm from where it is. Near the Z limit the lift is smaller: from Z248 it
+      parks at Z250, a 2 mm lift. The port lifts it to at least Z40, which matches that only when the
+      nozzle is already at Z35 or higher. Below that the port lifts more.
+    - An explicit `Z` on M600 gives the same result in both trees only when both use the same
+      `NOZZLE_PARK_Z_RAISE_MIN` and `Z_MAX_POS`. With each tree's own shipped config, `M600 Z10` at
+      current Z10 gives 12 upstream (2 mm raise) and 15 in the port (5 mm raise).
+    - It also applies to filament runout, because the port's config sets `FILAMENT_RUNOUT_SCRIPT` to
+      `"M600"`.
+    - With the port's config, X and Y park at 0, 0 in both trees; the upstream config parks X and Y
+      at X_MIN_POS + 10, Y_MAX_POS - 10. The 40 looks like a deliberate Creality-style choice, but no
+      commit in this repo says so. Read from the source only; not run on a printer and no host test
+      added.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
