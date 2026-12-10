@@ -785,6 +785,19 @@ reviewed line by line, so an absence from this list is not a clean bill.
       on the C13 and C14 trees staged by build.sh, before and after patch 22. Upstream 2.1.3: no
       counterpart (not run). Host simulation only, not run on hardware.
 
+28. M600 and runout park height (gcode/feature/pause/M600.cpp). Not patched; a documented
+    divergence. 2.1.3 starts M600 with `xyz_pos_t park_point NOZZLE_PARK_POINT;` and the shipped
+    `NOZZLE_PARK_POINT` is `{ 0, 0, 0 }`. The port starts with `xyz_pos_t park_point { (0), (0), 40 };`.
+    - `pause_print()` calls `Nozzle::park_mode_0_height(park_point.z)` (libs/nozzle.cpp, same code in
+      both trees): the height is the larger of `park_point.z` and the current Z plus
+      `NOZZLE_PARK_Z_RAISE_MIN` (5 mm shipped), capped at `Z_MAX_POS` (250).
+    - So with no `Z` word, 2.1.3 lifts the nozzle 5 mm from where it is. The port lifts it to at least
+      Z40, which is the same as 2.1.3 only when the nozzle is already at Z35 or higher. Below that
+      the port lifts more. An explicit `Z` on M600 gives the same result in both trees.
+    - It also applies to filament runout, because `FILAMENT_RUNOUT_SCRIPT` is `"M600"`.
+    - X and Y park at 0, 0 in both. The 40 looks like a deliberate Creality-style choice, but no commit
+      in this repo says so. Read from the source only; not run on a printer and no host test added.
+
 ## Port-only additions (not in upstream 2.1.3)
 
 - `M8015` (Z offset one-key), commented `G212`, ProUI Z-feedrate item, the Level_faild QR popup.
